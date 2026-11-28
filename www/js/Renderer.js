@@ -206,66 +206,31 @@ class Renderer {
         return changed;
     }
 
-    #updateGroundInstanceArrays(style) {
-        // Add/Update ground cube to the 4 CPU side instance buffers
+    #seedGroundInstanceArrays(style) {
+        // Add/Update the ground's cube to the 4 CPU side instance arrays
         // style.platform height is needed to determine how far down below 0 the ground needs to be placed on Y axis
         const mapData = this.#mapData;
         const index = mapData.groundIndex;
         const indexTimes3 = index * 3;
 
-        const translateY = -0.5 - style.platformHeight; // y = -0.5 since cubes origin is at its center
+        // translation
+        mapData.translateData[indexTimes3] = 0;
+        mapData.translateData[indexTimes3 + 1] = -0.5 - style.platformHeight; // -0.5 since cubes origin is at its center;
+        mapData.translateData[indexTimes3 + 2] = 0;
 
-        let changed = false;
+        // scale
+        mapData.scaleData[indexTimes3] = 1000;
+        mapData.scaleData[indexTimes3 + 1] = 1;
+        mapData.scaleData[indexTimes3 + 2] = 1000;
 
-        // Ground is always at x = 0, z = 0.
-        // x
-        if (mapData.translateData[indexTimes3] !== 0) {
-            // This is probably uneeded. Ground x and z are never updated KILL
-            mapData.translateData[indexTimes3] = 0;
-            changed = true;
-        }
-        // y
-        if (mapData.translateData[indexTimes3 + 1] !== Math.fround(translateY)) {
-            mapData.translateData[indexTimes3 + 1] = translateY;
-            changed = true;
-        }
-        // z
-        if (mapData.translateData[indexTimes3 + 2] !== 0) {
-            // This is probably uneeded. Ground x and z are never updated KILL
-            mapData.translateData[indexTimes3 + 2] = 0;
-            changed = true;
-        }
+        // rotation -- always 0 for ground
+        mapData.rotationData[index] = 0;
 
-        // scale x y z
-        if (mapData.scaleData[indexTimes3] !== 10000) {
-            mapData.scaleData[indexTimes3] = 10000;
-            changed = true;
-        }
-        if (mapData.scaleData[indexTimes3 + 1] !== 1) {
-            mapData.scaleData[indexTimes3 + 1] = 1;
-            changed = true;
-        }
-        if (mapData.scaleData[indexTimes3 + 2] !== 10000) {
-            mapData.scaleData[indexTimes3 + 2] = 10000;
-            changed = true;
-        }
-
-        // rotation -- always 0 for ground. Can probably kill this
-        if (mapData.rotationData[index] !== 0) {
-            mapData.rotationData[index] = 0;
-            changed = true;
-        }
-
-        // type of platform -- always 3 for ground. Can probably kill this
-        if (mapData.instanceTypeData[index] !== 3) {
-            mapData.instanceTypeData[index] = 3;
-            changed = true;
-        }
-
-        return changed;
+        // type of platform -- always 3 for ground
+        mapData.instanceTypeData[index] = 3;
     }
 
-    // Used to seed initial CPU-side instance arrays. Combines updatePlatformInstanceArrays and updateGroundInstanceArrays
+    // Used to seed initial CPU-side instance arrays. Combines updatePlatformInstanceArrays and seedGroundInstanceArrays
     #populateCpuInstanceArrays(mapDataObject) {
         const style = mapDataObject.style;
         const platforms = mapDataObject.platforms;
@@ -274,7 +239,7 @@ class Renderer {
             this.#updatePlatformInstanceArrays(i, platforms[i], style);
         }
 
-        this.#updateGroundInstanceArrays(style);
+        this.#seedGroundInstanceArrays(style);
 
         // Add static player data (scale and instance type)
         const playerIndex = this.#mapData.playerIndex;
@@ -906,9 +871,8 @@ class Renderer {
         }
     }
 
-    setCameraPos(x, y, z, zoom) {
+    setCameraPos(x, z, zoom) {
         this.#camera.x = x;
-        this.#camera.y = y;
         this.#camera.z = z;
         this.#camera.zoom = zoom;
     }

@@ -75,7 +75,6 @@ function updateGameArea() {
         // add camera offset to these
         renderer.setCameraPos(
             PlayerProxy.x + Player.speedCameraOffset.direction.x,
-            10,
             PlayerProxy.z + Player.speedCameraOffset.direction.y,
             Player.speedCameraOffset.zoom,
         );
@@ -90,8 +89,8 @@ function updateGameArea() {
             angleRad: (MapEditor.loadedMap.playerStart.angle * Math.PI) / 180,
         };
 
-        // this has to read screen.y as the z dimension -- should fix
-        renderer.setCameraPos(MapEditor.screen.x, 10, MapEditor.screen.y, MapEditor.zoom);
+        // screen.y is actually the 3D z axis
+        renderer.setCameraPos(MapEditor.screen.x, MapEditor.screen.y, MapEditor.zoom);
 
         renderer.drawFrame(PlayerProxy);
         // MapEditor.render();
