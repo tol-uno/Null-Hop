@@ -61,8 +61,11 @@ class Renderer {
 
     #positionBuffer = null;
     #normalBuffer = null;
+    #cubeElements = null;
 
     #mapData = null;
+
+    #drawCommandProps = {};
 
     #globalScope = null; // This command encapsulates the common state between drawNormal and drawDepth
     #drawInstancedCubesDepth = null;
@@ -86,6 +89,13 @@ class Renderer {
             // 'high-performance' prioritize fast performance, not battery life
             // 'default' lets the browser choose
             // 'low-power' favors energy efficiency
+
+            onDone: function (error) {
+                if (error) {
+                    console.error(`regl error: ${error}`);
+                    return;
+                }
+            },
         });
 
         // set up geometry buffers
@@ -98,6 +108,8 @@ class Renderer {
             data: cubeVertexNormal,
             type: "float32", // maybe not float?
         });
+
+        this.#cubeElements = this.#regl.elements(cubeElements);
 
         this.#shadowMap = this.#regl.texture({
             width: this.#SHADOW_RES,
@@ -118,19 +130,326 @@ class Renderer {
             depth: this.#shadowMap,
         });
 
+        this.#createCommands(); // add a flag for whether these commands should be built using dynamic attributes (when in Map Editor) vs static attributes (when in normal mode).
+        // when not in map editor, MOST of the buffers never change frame to frame except for the player's transforms.
+
         this.#initialized = true;
+    }
+
+    #createCommands() {
+        this.#globalScope = this.#regl({
+            uniforms: {
+                lightVector: this.#regl.prop("lightVector"),
+                lightView: this.#regl.prop("lightView"),
+                lightProjection: this.#regl.prop("lightProjection"),
+                projection: this.#regl.prop("projection"),
+                view: this.#regl.prop("view"),
+            },
+        });
+
+        this.#drawInstancedCubesDepth = this.#regl({
+            attributes: {
+                position: {
+                    buffer: this.#positionBuffer,
+                    size: 3,
+                },
+
+                translate: {
+                    buffer: this.#regl.prop("translateBuffer"),
+                    size: 3,
+                    divisor: 1,
+                },
+                scale: {
+                    buffer: this.#regl.prop("scaleBuffer"),
+                    size: 3,
+                    divisor: 1,
+                },
+                rotation: {
+                    buffer: this.#regl.prop("rotationBuffer"),
+                    size: 1,
+                    divisor: 1,
+                },
+            },
+
+            elements: this.#cubeElements,
+
+            framebuffer: this.#shadowFrameBufferObject,
+
+            instances: this.#regl.prop("shadowCasterCount"), // this excludes the ground from shadow pass
+            colorMask: [false, false, false, false], // depth only
+
+            cull: { enable: true },
+
+            vert: `
+            precision highp float;
+
+            attribute vec3 position;
+            attribute vec3 translate;
+            attribute vec3 scale;
+            attribute float rotation;
+
+            uniform mat4 lightProjection; // no need to import both of these. multiply them OUTSIDE the shader FIX
+            uniform mat4 lightView;
+
+            mat4 getModelMatrix(vec3 t, float r, vec3 s) {
+                mat4 model = mat4(1.0);
+                model[3].xyz = t;
+
+                float c = cos(r);
+                float sin_r = sin(r);
+                mat4 rotY = mat4(
+                vec4(c, 0, -sin_r, 0),
+                vec4(0, 1, 0, 0),
+                vec4(sin_r, 0, c, 0),
+                vec4(0, 0, 0, 1)
+                );
+
+                mat4 scl = mat4(
+                vec4(s.x, 0, 0, 0),
+                vec4(0, s.y, 0, 0),
+                vec4(0, 0, s.z, 0),
+                vec4(0, 0, 0, 1)
+                );
+
+                return model * rotY * scl;
+            }
+
+            void main() {
+                mat4 model = getModelMatrix(translate, rotation, scale);
+                vec4 worldPosition = model * vec4(position, 1.0);
+                gl_Position = lightProjection * lightView * worldPosition;
+            }
+            `,
+            frag: `
+            precision mediump float;
+            void main () {
+                gl_FragColor = vec4(1.0);
+            }
+            `,
+        });
+
+        this.#drawInstancedCubes = this.#regl({
+            attributes: {
+                position: {
+                    buffer: this.#positionBuffer,
+                    size: 3,
+                },
+                normal: {
+                    buffer: this.#normalBuffer,
+                    size: 3,
+                },
+                translate: {
+                    buffer: this.#regl.prop("translateBuffer"),
+                    size: 3,
+                    divisor: 1,
+                },
+                scale: {
+                    buffer: this.#regl.prop("scaleBuffer"),
+                    size: 3,
+                    divisor: 1,
+                },
+                rotation: {
+                    buffer: this.#regl.prop("rotationBuffer"),
+                    size: 1,
+                    divisor: 1,
+                },
+                instanceType: {
+                    buffer: this.#regl.prop("instanceTypeBuffer"),
+                    size: 1,
+                    divisor: 1,
+                },
+            },
+
+            uniforms: {
+                shadowMap: this.#shadowMap,
+                shadowNormalOffset: this.#regl.prop("shadowNormalOffset"),
+                shadowDepthBias: this.#regl.prop("shadowDepthBias"),
+
+                ambientLight: this.#regl.prop("ambientLight"),
+                backgroundColor: this.#regl.prop("backgroundColor"),
+                directLight: this.#regl.prop("directLight"),
+                endZoneSideColor: this.#regl.prop("endZoneSideColor"),
+                endZoneTopColor: this.#regl.prop("endZoneTopColor"),
+                platformSideColor: this.#regl.prop("platformSideColor"),
+                platformTopColor: this.#regl.prop("platformTopColor"),
+                playerColor: this.#regl.prop("playerColor"),
+                wallSideColor: this.#regl.prop("wallSideColor"),
+                wallTopColor: this.#regl.prop("wallTopColor"),
+            },
+
+            elements: this.#cubeElements,
+
+            instances: this.#regl.prop("instanceCount"),
+
+            cull: { enable: true },
+
+            vert: `
+            precision highp float;
+
+            attribute vec3 position;
+            attribute vec3 normal;
+
+            attribute vec3 translate;
+            attribute vec3 scale;
+            attribute float rotation;
+            attribute float instanceType;
+
+            uniform mat4 projection;
+            uniform mat4 view;
+            uniform mat4 lightProjection;
+            uniform mat4 lightView;
+            uniform float shadowNormalOffset;
+
+            varying vec3 vNormal;
+            varying vec4 vLightPos;
+            varying float vInstanceType;
+
+            mat4 getModelMatrix(vec3 t, float r, vec3 s) {
+                mat4 model = mat4(1.0);
+                model[3].xyz = t;
+
+                float c = cos(r);
+                float sin_r = sin(r);
+                mat4 rotY = mat4(
+                vec4(c, 0, -sin_r, 0),
+                vec4(0, 1, 0, 0),
+                vec4(sin_r, 0, c, 0),
+                vec4(0, 0, 0, 1)
+                );
+
+                mat4 scl = mat4(
+                vec4(s.x, 0, 0, 0),
+                vec4(0, s.y, 0, 0),
+                vec4(0, 0, s.z, 0),
+                vec4(0, 0, 0, 1)
+                );
+
+                return model * rotY * scl;
+            }
+
+            void main() {
+                mat4 model = getModelMatrix(translate, rotation, scale);
+
+                vec4 worldPosition = model * vec4(position, 1.0);
+                gl_Position = projection * view * worldPosition;
+
+                vNormal = mat3(model) * normal;
+                vec3 offsetPos = worldPosition.xyz + normalize(vNormal) * shadowNormalOffset;
+                vLightPos = lightProjection * lightView * vec4(offsetPos, 1.0); // position as seen by the sun
+                vInstanceType = instanceType; // pass to fragment shader
+            }
+            `,
+
+            frag: `
+            precision highp float;
+
+            // Varying inputs from the vertex shader
+            varying vec3 vNormal;         // Interpolated surface normal (world space or view space)
+            varying vec4 vLightPos;       // Fragment position in light's projection space (for shadow lookup)
+            varying float vInstanceType;  // Per-instance type data
+
+            // Uniforms (global shader inputs)
+            uniform sampler2D shadowMap;       // Shadow map texture (depth values from light's POV)
+            uniform vec3 lightVector;          // Direction of the light (not normalized)
+            uniform float shadowDepthBias;     // [add comment about what this is]
+
+            uniform vec3 ambientLight;
+            uniform vec3 backgroundColor;
+            uniform vec3 directLight;
+            uniform vec3 endZoneSideColor;
+            uniform vec3 endZoneTopColor;
+            uniform vec3 platformSideColor;
+            uniform vec3 platformTopColor;
+            uniform vec3 playerColor;
+            uniform vec3 wallSideColor;
+            uniform vec3 wallTopColor;
+
+            const float SHADOW_TEXEL = 1.0 / float(${this.#SHADOW_RES});
+
+            void main() {
+
+                // determine if pixel should use top or side color
+                bool isTop = (vNormal.y > 0.0);
+
+                vec3 topColor = platformTopColor;
+                vec3 sideColor = platformSideColor;
+
+                if (vInstanceType == 1.0) {
+                topColor = wallTopColor;
+                sideColor = wallSideColor;
+                }
+                else if (vInstanceType == 2.0) {
+                topColor = endZoneTopColor;
+                sideColor = endZoneSideColor;
+                }
+                else if (vInstanceType == 3.0) {
+                topColor = backgroundColor;
+                sideColor = backgroundColor;
+                }
+                else if (vInstanceType == 4.0) {
+                topColor = playerColor;
+                sideColor = playerColor;
+                }
+                
+                // set appropriate base color for pixel
+                vec3 baseColor = isTop ? topColor : sideColor;
+
+                // Lighting: Ambient + Diffuse
+                vec3 ambient = ambientLight * baseColor;
+
+                // Calculate diffuse lighting using Lambert's cosine law
+                float cosTheta = dot(normalize(vNormal), -normalize(lightVector));
+                float diffuseStrength = clamp(cosTheta, 0.0, 1.0);
+                vec3 diffuse = directLight * baseColor * diffuseStrength;
+                float bias = shadowDepthBias * (1.0 + 2.0 * (1.0 - diffuseStrength)); // slope-scaled bias
+
+                // Shadow mapping: perspective divide, then NDC (Normalized Device Space) (-1..1) --> texture space (0..1)
+                vec3 shadowCoord = vLightPos.xyz / vLightPos.w * 0.5 + 0.5;
+
+                // 3x3 Percentage-closer filtering (PCF) with a fixed bias. Blurs shadows
+                float lit = 0.0;
+                
+                const bool USE_PCF = false; // temp KILL eventually
+                if (USE_PCF) {           
+                    for (int x = -1; x <= 1; x++) {
+                        for (int y = -1; y <= 1; y++) {
+                            vec2 offset = vec2(float(x), float(y)) * SHADOW_TEXEL;
+                            float closest = texture2D(shadowMap, shadowCoord.xy + offset).r;
+                            lit += (shadowCoord.z - bias > closest) ? 0.0 : 1.0;
+                        }
+                    }
+                    lit /= 9.0;  // 3 x 3 = 9
+                } else {
+                    // SKIP PCF FILTERING
+                    float closest = texture2D(shadowMap, shadowCoord.xy).r;
+                    lit = (shadowCoord.z - bias > closest) ? 0.0 : 1.0;
+                }
+
+                // If the projected shadow coordinate is outside the light's frustum, assume it's fully lit
+                if (shadowCoord.x < 0.0 || shadowCoord.x > 1.0 || shadowCoord.y < 0.0 || shadowCoord.y > 1.0 || shadowCoord.z > 1.0) {
+                    lit = 1.0;
+                }
+
+                // Final Color Output: Combine ambient and shadowed diffuse lighting
+                vec3 finalColor = ambient + diffuse * lit;
+
+                // Output the final color with full opacity
+                gl_FragColor = vec4(finalColor, 1.0);
+            }
+        `,
+        });
     }
 
     #destroyMapDataResources() {
         if (!this.#mapData) return;
 
+        console.log("destroying GPU side instance buffers");
         this.#mapData.translateBuffer.destroy();
         this.#mapData.scaleBuffer.destroy();
         this.#mapData.rotationBuffer.destroy();
         this.#mapData.instanceTypeBuffer.destroy();
 
-        // There are more buffers to destroy here I think FIX
-
+        console.log("nulling mapData");
         this.#mapData = null; // gets rid of all color properties and lightvector
     }
 
@@ -525,308 +844,6 @@ class Renderer {
         this.#mapData.scaleBuffer = this.#regl.buffer(this.#mapData.scaleData);
         this.#mapData.rotationBuffer = this.#regl.buffer({ data: this.#mapData.rotationData, usage: "dynamic" });
         this.#mapData.instanceTypeBuffer = this.#regl.buffer(this.#mapData.instanceTypeData);
-
-        this.#globalScope = this.#regl({
-            uniforms: {
-                lightVector: () => this.#mapData.lightVector,
-                lightView: () => this.#lightView,
-                lightProjection: () => this.#lightProjection,
-                projection: () => this.#projection,
-                view: () => this.#view,
-            },
-        });
-
-        this.#drawInstancedCubesDepth = this.#regl({
-            attributes: {
-                position: {
-                    buffer: this.#positionBuffer,
-                    size: 3,
-                },
-
-                translate: {
-                    buffer: this.#mapData.translateBuffer,
-                    size: 3,
-                    divisor: 1,
-                },
-                scale: {
-                    buffer: this.#mapData.scaleBuffer,
-                    size: 3,
-                    divisor: 1,
-                },
-                rotation: {
-                    buffer: this.#mapData.rotationBuffer,
-                    size: 1,
-                    divisor: 1,
-                },
-            },
-
-            elements: cubeElements,
-
-            framebuffer: this.#shadowFrameBufferObject,
-
-            instances: this.#mapData.shadowCasterCount, // this excludes the ground from shadow pass
-            colorMask: [false, false, false, false], // depth only
-
-            cull: { enable: true },
-
-            vert: `
-            precision highp float;
-
-            attribute vec3 position;
-            attribute vec3 translate;
-            attribute vec3 scale;
-            attribute float rotation;
-
-            uniform mat4 lightProjection; // no need to import both of these. multiply them OUTSIDE the shader FIX
-            uniform mat4 lightView;
-
-            mat4 getModelMatrix(vec3 t, float r, vec3 s) {
-                mat4 model = mat4(1.0);
-                model[3].xyz = t;
-
-                float c = cos(r);
-                float sin_r = sin(r);
-                mat4 rotY = mat4(
-                vec4(c, 0, -sin_r, 0),
-                vec4(0, 1, 0, 0),
-                vec4(sin_r, 0, c, 0),
-                vec4(0, 0, 0, 1)
-                );
-
-                mat4 scl = mat4(
-                vec4(s.x, 0, 0, 0),
-                vec4(0, s.y, 0, 0),
-                vec4(0, 0, s.z, 0),
-                vec4(0, 0, 0, 1)
-                );
-
-                return model * rotY * scl;
-            }
-
-            void main() {
-                mat4 model = getModelMatrix(translate, rotation, scale);
-                vec4 worldPosition = model * vec4(position, 1.0);
-                gl_Position = lightProjection * lightView * worldPosition;
-            }
-            `,
-            frag: `
-            precision mediump float;
-            void main () {
-                gl_FragColor = vec4(1.0);
-            }
-            `,
-        });
-
-        this.#drawInstancedCubes = this.#regl({
-            attributes: {
-                position: {
-                    buffer: this.#positionBuffer,
-                    size: 3,
-                },
-                normal: {
-                    buffer: this.#normalBuffer,
-                    size: 3,
-                },
-                translate: {
-                    buffer: this.#mapData.translateBuffer,
-                    size: 3,
-                    divisor: 1,
-                },
-                scale: {
-                    buffer: this.#mapData.scaleBuffer,
-                    size: 3,
-                    divisor: 1,
-                },
-                rotation: {
-                    buffer: this.#mapData.rotationBuffer,
-                    size: 1,
-                    divisor: 1,
-                },
-                instanceType: {
-                    buffer: this.#mapData.instanceTypeBuffer,
-                    size: 1,
-                    divisor: 1,
-                },
-            },
-
-            uniforms: {
-                shadowMap: this.#shadowMap,
-                shadowNormalOffset: () => this.#shadowNormalOffset,
-                shadowDepthBias: () => this.#shadowDepthBias,
-
-                ambientLight: () => this.#mapData.ambientLight,
-                backgroundColor: () => this.#mapData.backgroundColor,
-                directLight: () => this.#mapData.directLight,
-                endZoneSideColor: () => this.#mapData.endZoneSideColor,
-                endZoneTopColor: () => this.#mapData.endZoneTopColor,
-                platformSideColor: () => this.#mapData.platformSideColor,
-                platformTopColor: () => this.#mapData.platformTopColor,
-                playerColor: () => this.#mapData.playerColor,
-                wallSideColor: () => this.#mapData.wallSideColor,
-                wallTopColor: () => this.#mapData.wallTopColor,
-            },
-
-            elements: cubeElements,
-
-            instances: this.#mapData.instanceCount,
-
-            cull: { enable: true },
-
-            vert: `
-            precision highp float;
-
-            attribute vec3 position;
-            attribute vec3 normal;
-
-            attribute vec3 translate;
-            attribute vec3 scale;
-            attribute float rotation;
-            attribute float instanceType;
-
-            uniform mat4 projection;
-            uniform mat4 view;
-            uniform mat4 lightProjection;
-            uniform mat4 lightView;
-            uniform float shadowNormalOffset;
-
-            varying vec3 vNormal;
-            varying vec4 vLightPos;
-            varying float vInstanceType;
-
-            mat4 getModelMatrix(vec3 t, float r, vec3 s) {
-                mat4 model = mat4(1.0);
-                model[3].xyz = t;
-
-                float c = cos(r);
-                float sin_r = sin(r);
-                mat4 rotY = mat4(
-                vec4(c, 0, -sin_r, 0),
-                vec4(0, 1, 0, 0),
-                vec4(sin_r, 0, c, 0),
-                vec4(0, 0, 0, 1)
-                );
-
-                mat4 scl = mat4(
-                vec4(s.x, 0, 0, 0),
-                vec4(0, s.y, 0, 0),
-                vec4(0, 0, s.z, 0),
-                vec4(0, 0, 0, 1)
-                );
-
-                return model * rotY * scl;
-            }
-
-            void main() {
-                mat4 model = getModelMatrix(translate, rotation, scale);
-
-                vec4 worldPosition = model * vec4(position, 1.0);
-                gl_Position = projection * view * worldPosition;
-
-                vNormal = mat3(model) * normal;
-                vec3 offsetPos = worldPosition.xyz + normalize(vNormal) * shadowNormalOffset;
-                vLightPos = lightProjection * lightView * vec4(offsetPos, 1.0); // position as seen by the sun
-                vInstanceType = instanceType; // pass to fragment shader
-            }
-            `,
-
-            frag: `
-            precision highp float;
-
-            // Varying inputs from the vertex shader
-            varying vec3 vNormal;         // Interpolated surface normal (world space or view space)
-            varying vec4 vLightPos;       // Fragment position in light's projection space (for shadow lookup)
-            varying float vInstanceType;  // Per-instance type data
-
-            // Uniforms (global shader inputs)
-            uniform sampler2D shadowMap;       // Shadow map texture (depth values from light's POV)
-            uniform vec3 lightVector;          // Direction of the light (not normalized)
-            uniform float shadowDepthBias;     // [add comment about what this is]
-
-            uniform vec3 ambientLight;
-            uniform vec3 backgroundColor;
-            uniform vec3 directLight;
-            uniform vec3 endZoneSideColor;
-            uniform vec3 endZoneTopColor;
-            uniform vec3 platformSideColor;
-            uniform vec3 platformTopColor;
-            uniform vec3 playerColor;
-            uniform vec3 wallSideColor;
-            uniform vec3 wallTopColor;
-
-            const float SHADOW_TEXEL = 1.0 / float(${this.#SHADOW_RES});
-
-            void main() {
-
-                // determine if pixel should use top or side color
-                bool isTop = (vNormal.y > 0.0);
-
-                vec3 topColor = platformTopColor;
-                vec3 sideColor = platformSideColor;
-
-                if (vInstanceType == 1.0) {
-                topColor = wallTopColor;
-                sideColor = wallSideColor;
-                }
-                else if (vInstanceType == 2.0) {
-                topColor = endZoneTopColor;
-                sideColor = endZoneSideColor;
-                }
-                else if (vInstanceType == 3.0) {
-                topColor = backgroundColor;
-                sideColor = backgroundColor;
-                }
-                else if (vInstanceType == 4.0) {
-                topColor = playerColor;
-                sideColor = playerColor;
-                }
-                
-                // set appropriate base color for pixel
-                vec3 baseColor = isTop ? topColor : sideColor;
-
-                // Lighting: Ambient + Diffuse
-                vec3 ambient = ambientLight * baseColor;
-
-                // Calculate diffuse lighting using Lambert's cosine law
-                float cosTheta = dot(normalize(vNormal), -normalize(lightVector));
-                float diffuseStrength = clamp(cosTheta, 0.0, 1.0);
-                vec3 diffuse = directLight * baseColor * diffuseStrength;
-                float bias = shadowDepthBias * (1.0 + 2.0 * (1.0 - diffuseStrength)); // slope-scaled bias
-
-                // Shadow mapping: perspective divide, then NDC (Normalized Device Space) (-1..1) --> texture space (0..1)
-                vec3 shadowCoord = vLightPos.xyz / vLightPos.w * 0.5 + 0.5;
-
-                // 3x3 Percentage-closer filtering (PCF) with a fixed bias. Blurs shadows
-                float lit = 0.0;
-                
-                const bool USE_PCF = false; // temp KILL eventually
-                if (USE_PCF) {           
-                    for (int x = -1; x <= 1; x++) {
-                        for (int y = -1; y <= 1; y++) {
-                            vec2 offset = vec2(float(x), float(y)) * SHADOW_TEXEL;
-                            float closest = texture2D(shadowMap, shadowCoord.xy + offset).r;
-                            lit += (shadowCoord.z - bias > closest) ? 0.0 : 1.0;
-                        }
-                    }
-                    lit /= 9.0;  // 3 x 3 = 9
-                } else {
-                    // SKIP PCF FILTERING
-                    float closest = texture2D(shadowMap, shadowCoord.xy).r;
-                    lit = (shadowCoord.z - bias > closest) ? 0.0 : 1.0;
-                }
-
-                // If the projected shadow coordinate is outside the light's frustum, assume it's fully lit
-                if (shadowCoord.x < 0.0 || shadowCoord.x > 1.0 || shadowCoord.y < 0.0 || shadowCoord.y > 1.0 || shadowCoord.z > 1.0) {
-                    lit = 1.0;
-                }
-
-                // Final Color Output: Combine ambient and shadowed diffuse lighting
-                vec3 finalColor = ambient + diffuse * lit;
-
-                // Output the final color with full opacity
-                gl_FragColor = vec4(finalColor, 1.0);
-            }
-        `,
-        });
     }
 
     updateMapData(mapDataObject) {
@@ -910,37 +927,49 @@ class Renderer {
 
         this.#updatePlayerInstanceArraysAndBuffers(player);
 
-        this.#globalScope(() => {
+        const mapDataProps = this.#drawCommandProps;
+        // copy current map state into a REUSABLE object
+        Object.assign(mapDataProps, this.#mapData);
+
+        // add props that arent in mapData
+        mapDataProps.lightView = this.#lightView;
+        mapDataProps.lightProjection = this.#lightProjection;
+        mapDataProps.projection = this.#projection;
+        mapDataProps.view = this.#view;
+        mapDataProps.shadowNormalOffset = this.#shadowNormalOffset;
+        mapDataProps.shadowDepthBias = this.#shadowDepthBias;
+
+        this.#globalScope(mapDataProps, () => {
             // Shadow pass (to shadow map)
             this.#regl.clear({ framebuffer: this.#shadowFrameBufferObject, depth: 1 });
-            this.#drawInstancedCubesDepth();
+            this.#drawInstancedCubesDepth(mapDataProps);
 
             // Color pass (main scene with shadows)
-            this.#regl.clear({ color: this.#mapData.backgroundColor, depth: 1 }); // use this.#mapData.backgroundColor color here. this allocates every frame. fix
-            this.#drawInstancedCubes();
+            this.#regl.clear({ color: mapDataProps.backgroundColor, depth: 1 });
+            this.#drawInstancedCubes(mapDataProps);
         });
     }
 
     destroy() {
-        this.#regl.destroy();
-        this.#regl = null;
+        if (!this.#initialized) return;
 
-        if (this.#mapData) {
-            this.#mapData.translateBuffer.destroy();
-            this.#mapData.scaleBuffer.destroy();
-            this.#mapData.rotationBuffer.destroy();
-            this.#mapData.instanceTypeBuffer.destroy();
-            this.#mapData = null;
-
-            this.#shadowFrameBufferObject.destroy();
-            this.#shadowFrameBufferObject = null;
-            this.#shadowMap.destroy();
-            this.#shadowMap = null;
-            this.#positionBuffer.destroy();
-            this.#positionBuffer = null;
-            this.#normalBuffer.destroy();
-            this.#normalBuffer = null;
+        if (this.#regl) {
+            // this releases shaders, buffers, textures, FBOs, internal regl state, event listeners, and anything else owned by regl
+            this.#regl.destroy();
+            this.#regl = null;
         }
+
+        this.#mapData = null;
+        this.#shadowFrameBufferObject = null;
+        this.#shadowMap = null;
+        this.#positionBuffer = null;
+        this.#normalBuffer = null;
+        this.#cubeElements = null;
+
+        // null out commands
+        this.#globalScope = null;
+        this.#drawInstancedCubesDepth = null;
+        this.#drawInstancedCubes = null;
 
         this.#initialized = false;
     }
