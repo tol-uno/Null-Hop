@@ -110,12 +110,15 @@
 }
 
 #strafeHandle {
-    position: absolute;
-    width: 1.6vw;
-    height: 1.6vw;
-    background-color: var(--uiForegroundColor);
-    border-radius: 50%;
-    transform: translateX(-50%);
+    height: 100%;
+    width: 0;
+    will-change: transform;
+}
+
+#strafeHandle > svg {
+    display: block; /* remove baseline gap */
+    overflow: visible;
+    height: 100%;
 }
 
 #ui_warningContainer {
@@ -201,11 +204,6 @@
         width: 75vw;
         height: 3.4vw;
         outline: 1vw solid var(--uiForegroundColor);
-    }
-
-    #strafeHandle {
-        width: 3.4vw;
-        height: 3.4vw;
     }
 
     #ui_warningContainer {

@@ -53,9 +53,9 @@ const Player = {
         this.topColor = null; // top shaded color wont be calculated if topColor already exists so need to reset
 
         this.speedCameraOffset.zoom = 1.5;
-        this.speedCameraOffset.zoomAverager.frames.fill(1.5, 0);
-        this.speedCameraOffset.dirAveragerX.frames.fill(0, 0);
-        this.speedCameraOffset.dirAveragerY.frames.fill(0, 0);
+        this.speedCameraOffset.zoomAverager.fillWithNewValue(1.5);
+        this.speedCameraOffset.dirAveragerX.fillWithNewValue(0);
+        this.speedCameraOffset.dirAveragerY.fillWithNewValue(0);
 
         this.velocity.set(0, 0);
 
@@ -557,10 +557,11 @@ const Player = {
         this.jumpVelocity = 200;
 
         this.endSlow = 1;
-        this.speedCameraOffset.zoomAverager.frames.fill(1.5, 0);
+
+        this.speedCameraOffset.zoomAverager.fillWithNewValue(1.5);
         this.speedCameraOffset.zoom = 1.5;
-        this.speedCameraOffset.dirAveragerX.frames.fill(0, 0);
-        this.speedCameraOffset.dirAveragerY.frames.fill(0, 0);
+        this.speedCameraOffset.dirAveragerX.fillWithNewValue(0);
+        this.speedCameraOffset.dirAveragerY.fillWithNewValue(0);
     },
 
     setPlayerLighting: function () {

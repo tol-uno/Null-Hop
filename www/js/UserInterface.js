@@ -629,7 +629,7 @@ const UserInterface = {
         }
 
         // Add strafehelper when any touch starts while in level and not in endzone
-        if (this.gamestate == 6 && this.levelState !== 3) {
+        if (this.gamestate == 6 && this.levelState !== 3 && (this.settings.strafeHUD || Tutorial.isActive)) {
             ui_strafeHelper.domReference.classList.remove("hidden");
         }
     },
@@ -676,8 +676,7 @@ const UserInterface = {
         }
 
         // IN-LEVEL hide ui_strafeHelper
-        if (this.gamestate == 6 && TouchHandler.touches.length === 0 && this.levelState !== 3) {
-            // UserInterface.removeUiElement(ui_strafeHelper);
+        if (this.gamestate == 6 && TouchHandler.touches.length === 0 && this.levelState !== 3 && (this.settings.strafeHUD || Tutorial.isActive)) {
             ui_strafeHelper.domReference.classList.add("hidden");
         }
 
@@ -804,7 +803,9 @@ const UserInterface = {
         if (this.gamestate == 6) {
             if (this.levelState == 1 || this.levelState == 2) {
                 if (TouchHandler.dragging) {
-                    ui_strafeHelper.func();
+                    if (this.settings.strafeHUD || Tutorial.isActive) {
+                        ui_strafeHelper.func();
+                    }
 
                     // Calculate whether to DRAW VERTICAL WARNING
                     // Overstrafe Warning is in Player.update() code
