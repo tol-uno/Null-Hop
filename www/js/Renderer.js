@@ -588,15 +588,15 @@ class Renderer {
         mapData.instanceTypeBuffer.subdata(mapData.instanceTypeData.subarray(start, end), start * 4);
     }
 
-    #updatePlayerInstanceArraysAndBuffers(player) {
+    #updatePlayerInstanceArraysAndBuffers(playerX, playerY, playerZ, playerAngleRad) {
         const playerIndex = this.#mapData.playerIndex;
         const playerIndexTimes3 = playerIndex * 3;
 
         // Update CPU Side Data
-        this.#mapData.translateData[playerIndexTimes3] = player.x;
-        this.#mapData.translateData[playerIndexTimes3 + 1] = player.y + PLAYER_SIZE / 2;
-        this.#mapData.translateData[playerIndexTimes3 + 2] = player.z;
-        this.#mapData.rotationData[playerIndex] = -player.angleRad;
+        this.#mapData.translateData[playerIndexTimes3] = playerX;
+        this.#mapData.translateData[playerIndexTimes3 + 1] = playerY + PLAYER_SIZE / 2;
+        this.#mapData.translateData[playerIndexTimes3 + 2] = playerZ;
+        this.#mapData.rotationData[playerIndex] = -playerAngleRad;
 
         // Upload to GPU
         // .subdata(data, byteOffset) copies data from the CPU arrays into the GPU buffer starting at byteOffset.
@@ -905,14 +905,14 @@ class Renderer {
         }
     }
 
-    drawFrame(player) {
+    drawFrame(playerX, playerY, playerZ, playerAngleRad) {
         this.#updateHalfGroundExtents();
 
         this.#syncGroundInstanceArraysAndBuffersWithCamera(this.#mapData.style);
 
         // Update lightView and lightProjection
         const yMin = -this.#mapData.style.platformHeight; // top of the ground
-        const yMax = Math.max(this.#mapData.style.wallHeight, player.y + PLAYER_SIZE, 0); // top of walls or top of player, whichever is higher on y axis
+        const yMax = Math.max(this.#mapData.style.wallHeight, playerY + PLAYER_SIZE, 0); // top of walls or top of player, whichever is higher on y axis
         this.#updateLightMatrices(yMin, yMax);
         this.#updateCameraProjection(yMin, yMax); // could do yMin - 1 to include ground cubes bottom
 
@@ -925,7 +925,7 @@ class Renderer {
             new Vector2D3D(0, 1, 0), // Up
         );
 
-        this.#updatePlayerInstanceArraysAndBuffers(player);
+        this.#updatePlayerInstanceArraysAndBuffers(playerX, playerY, playerZ, playerAngleRad);
 
         const mapDataProps = this.#drawCommandProps;
         // copy current map state into a REUSABLE object
