@@ -17,7 +17,7 @@ const Player = {
     loopedAngle: null,
     angleRad: null,
 
-    playerPolygon: null, // similar to shadow corners but used for collision checks with platforms and walls (32x32)
+    playerPolygon: createPolygon(0, 0, 32, 32, 0), // used for collision checks with platforms and walls
 
     debugTurn: 2, // intialized here so it can be accesed in console
 
@@ -30,11 +30,6 @@ const Player = {
         this.lookAngle = new Vector2D3D(1, 0).rotate(angle);
         this.loopedAngle = angle;
         this.angleRad = (angle * Math.PI) / 180;
-
-        // These were set here so that PreviewWindow could render player without calling Player.update()
-        // PreviewWindow has been killed so this no longer needs to be set here
-        this.playerPolygon = createPolygon(this.x, this.y, 32, 32, this.angleRad);
-        this.shadowCorners = createPolygon(this.x, this.y, 30, 30, this.angleRad); // 30x30 instead of 32x32
 
         this.topNormal = new Vector2D3D(0, 0, -1);
         this.botSideNormal = new Vector2D3D(0, 1, 0).rotate(angle);
@@ -62,7 +57,7 @@ const Player = {
 
         if (UserInterface.levelState == 1) {
             this.updatePlayerRotationFromTouch();
-            this.updatePlayerPolygon();
+            // no need to update playerPolygon here since collision checks aren't running
         } else if (UserInterface.levelState == 2) {
             this.updatePlayerRotationFromTouch();
             this.updatePlayerVelocity(); // doesnt apply velocity to position yet
@@ -237,8 +232,7 @@ const Player = {
 
     updatePlayerPolygon: function () {
         // needs to be called at different times depending on levelState
-        // FIX this should use a single shadowPolygon instance of Polygon and just update it every frame as opposed to creating new ones
-        this.playerPolygon = createPolygon(this.x, this.y, 32, 32, this.angleRad);
+        updatePolygon(this.playerPolygon, this.x, this.y, 32, 32, this.angleRad);
     },
 
     updatePlayerVelocity: function () {

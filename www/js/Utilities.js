@@ -235,6 +235,28 @@ function createPolygon(x, y, width, height, angle) {
     return [topLeft, topRight, bottomRight, bottomLeft];
 }
 
+// Updates an existing polygon
+function updatePolygon(polygon, x, y, width, height, angle) {
+    const hw = width / 2;
+    const hh = height / 2;
+    const cosAngle = Math.cos(angle);
+    const sinAngle = Math.sin(angle);
+
+    polygon[0].x = x - hw * cosAngle + hh * sinAngle; // top left
+    polygon[0].y = y - hw * sinAngle - hh * cosAngle;
+
+    polygon[1].x = x + hw * cosAngle + hh * sinAngle; // top right
+    polygon[1].y = y + hw * sinAngle - hh * cosAngle;
+
+    polygon[2].x = x + hw * cosAngle - hh * sinAngle; // bottom right
+    polygon[2].y = y + hw * sinAngle + hh * cosAngle;
+
+    polygon[3].x = x - hw * cosAngle - hh * sinAngle; // bottom left
+    polygon[3].y = y - hw * sinAngle + hh * cosAngle;
+
+    return polygon;
+}
+
 /**
 @param a an array of connected points [{x:, y:}, {x:, y:},...] that form a closed polygon
 @param b an array of connected points [{x:, y:}, {x:, y:},...] that form a closed polygon

@@ -64,35 +64,22 @@ function updateGameArea() {
     }
 
     if (UserInterface.gamestate == 6) {
-        const PlayerProxy = {
-            // Update actual player to produce this
-            x: Player.x,
-            y: Player.jumpValue,
-            z: Player.y,
-            angleRad: Player.angleRad,
-        };
-
-        // add camera offset to these
         renderer.setCameraPos(
-            PlayerProxy.x + Player.speedCameraOffset.direction.x,
-            PlayerProxy.z + Player.speedCameraOffset.direction.y,
+            Player.x + Player.speedCameraOffset.direction.x,
+            Player.y + Player.speedCameraOffset.direction.y,
             Player.speedCameraOffset.zoom,
         );
-        renderer.drawFrame(PlayerProxy);
+        //reference: drawFrame(playerX, playerY, playerZ, playerAngleRad)
+        renderer.drawFrame(Player.x, Player.jumpValue, Player.y, Player.angleRad);
     }
 
     if (UserInterface.gamestate == 7 && MapEditor.editorState !== 5) {
-        const PlayerProxy = {
-            x: MapEditor.loadedMap.playerStart.x,
-            y: 0,
-            z: MapEditor.loadedMap.playerStart.y,
-            angleRad: (MapEditor.loadedMap.playerStart.angle * Math.PI) / 180,
-        };
+        const playerStart = MapEditor.loadedMap.playerStart;
 
         // screen.y is actually the 3D z axis
         renderer.setCameraPos(MapEditor.screen.x, MapEditor.screen.y, MapEditor.zoom);
 
-        renderer.drawFrame(PlayerProxy);
+        renderer.drawFrame(playerStart.x, 0, playerStart.y, (playerStart.angle * Math.PI) / 180);
         // MapEditor.render();
     }
 
