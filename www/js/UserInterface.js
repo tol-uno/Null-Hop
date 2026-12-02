@@ -907,7 +907,7 @@ const UserInterface = {
                 // In Level debug text
                 ui_debugText.domReference.textContent = `fps: ${Math.round(1 / dt)} \r\n`;
                 ui_debugText.domReference.textContent += `dt (rounded): ${Math.round(dt * 1000) / 1000} seconds \r\n`;
-                ui_debugText.domReference.textContent += `renderedPlatforms: ${GameMap.renderedPlatforms.length} \r\n`;
+                ui_debugText.domReference.textContent += `platformsToCheck: ${GameMap.platformsToCheck.length} \r\n`;
                 ui_debugText.domReference.textContent += `endZonesToCheck: ${GameMap.endZonesToCheck.length} \r\n`;
                 ui_debugText.domReference.textContent += `cameraZoom: ${Math.round(Player.speedCameraOffset.zoom * 1000) / 1000} \r\n`;
                 ui_debugText.domReference.textContent += `offsetDir: ${Math.round(Player.speedCameraOffset.direction.x)}, ${Math.round(

@@ -1,12 +1,19 @@
 const GameMap = {
-    walls: [],
-    renderedPlatforms: [],
-    wallsToCheck: [],
-    endZonesToCheck: [],
+    platforms: null,
+    walls: null,
+    endZones: null,
+    platformsToCheck: null, // nearby platforms (non-wall) to check for collision when landing
+    wallsToCheck: null, // nearby walls to check for collisions with
+    endZonesToCheck: null,
     name: null,
 
     initMap: async function (name, isCustom = false) {
         this.platforms = [];
+        this.walls = [];
+        this.endZones = [];
+        this.platformsToCheck = [];
+        this.wallsToCheck = [];
+        this.endZonesToCheck = [];
         this.playerStart = null;
         this.style = null;
         this.checkpoints = [];
@@ -22,7 +29,7 @@ const GameMap = {
             mapDataRaw = await readFile("local", "assets/maps/", name + ".json", "text");
         }
 
-        this.parseMapData(JSON.parse(mapDataRaw)); // sets up map data, styles, lighting, shadows, shadow clips, etc
+        this.parseMapData(JSON.parse(mapDataRaw)); // sets up platforms, style, checkpoints, and lists to check collisions against
 
         Player.initPlayer(this.playerStart.x, this.playerStart.y, this.playerStart.angle);
 
@@ -54,176 +61,60 @@ const GameMap = {
         this.style = jsonData.style;
         this.checkpoints = jsonData.checkpoints; // returns an object
 
+        // Build the lists that are used for collision checks
+        // Each platform contains its local corners and hypotenuse
         for (const platform of jsonData.platforms) {
-            // LOOP THROUGH PLATFORMS TO POPULATE platforms AND walls ARRAYS
+            // LOOP THROUGH PLATFORMS TO POPULATE platforms, walls, AND endzone ARRAYS
             this.platforms.push(platform);
             if (platform.wall) {
                 this.walls.push(platform);
             }
-        }
-
-        // SET ALL LIGHTING
-
-        // Turning lightDirection and lightPitch into a 3D vector
-        const lightDirection_Rads = this.style.lightDirection * (Math.PI / 180);
-        const lightPitch_Rads = this.style.lightPitch * (Math.PI / 180); // light pitch = light angle. 0 == flat at the horizon. 90 == directly above
-
-        const x = Math.cos(lightDirection_Rads) * Math.cos(lightPitch_Rads);
-        const y = Math.sin(lightDirection_Rads) * Math.cos(lightPitch_Rads);
-        const z = Math.sin(lightPitch_Rads);
-
-        this.directLightVector = new Vector2D3D(x, y, z);
-
-        const shadowX = (this.directLightVector.x / Math.tan(lightPitch_Rads)) * this.style.platformHeight;
-        const shadowY = (this.directLightVector.y / Math.tan(lightPitch_Rads)) * this.style.platformHeight;
-
-        // LOOPING THROUGH EACH PLATFORM
-        // SETTING : shadow poligon (used to determine if platform is on screen)
-        for (const platform of this.platforms) {
-            // set the additional length that's added to wall shadows
-            let wallShadowMultiplier;
-            if (platform.wall && this.style.platformHeight > 0) {
-                wallShadowMultiplier = 1 + this.style.wallHeight / this.style.platformHeight;
-            } else {
-                wallShadowMultiplier = 1;
+            if (platform.endzone) {
+                this.endZones.push(platform);
             }
-
-            platform.shadowPoints = [
-                // ALL THE POSSIBLE POINTS TO INPUT IN CONVEX HULL FUNCTION
-
-                // bot left corner
-                [platform.corners[0][0], platform.corners[0][1] + this.style.platformHeight],
-
-                // bot right corner
-                [platform.corners[1][0], platform.corners[1][1] + this.style.platformHeight],
-
-                // top right corner
-                [platform.corners[2][0], platform.corners[2][1] + this.style.platformHeight],
-
-                // top left corner
-                [platform.corners[3][0], platform.corners[3][1] + this.style.platformHeight],
-
-                // bot left SHADOW
-                [
-                    platform.corners[0][0] + shadowX * wallShadowMultiplier,
-                    platform.corners[0][1] + this.style.platformHeight + shadowY * wallShadowMultiplier,
-                ],
-
-                // bot right SHADOW
-                [
-                    platform.corners[1][0] + shadowX * wallShadowMultiplier,
-                    platform.corners[1][1] + this.style.platformHeight + shadowY * wallShadowMultiplier,
-                ],
-
-                // top right SHADOW
-                [
-                    platform.corners[2][0] + shadowX * wallShadowMultiplier,
-                    platform.corners[2][1] + this.style.platformHeight + shadowY * wallShadowMultiplier,
-                ],
-
-                // top left SHADOW
-                [
-                    platform.corners[3][0] + shadowX * wallShadowMultiplier,
-                    platform.corners[3][1] + this.style.platformHeight + shadowY * wallShadowMultiplier,
-                ],
-            ]; // end of shadowPoints array
-
-            platform.shadowPoints = convexHull(platform.shadowPoints);
-        } // end of looping thrugh each platform
-
-        // SETTING BOUNDING POINTS
-        // bounding points are used for determining if platform is in view
-
-        for (const platform of this.platforms) {
-            // Set the bounding points for each platform for determining if they're in view
-            let minX = Infinity;
-            let maxX = -Infinity;
-            let minY = Infinity;
-            let maxY = -Infinity;
-
-            for (const point of platform.shadowPoints) {
-                // shadowPoints are local to platform
-                if (point[0] < minX) {
-                    minX = point[0];
-                }
-                if (point[1] < minY) {
-                    minY = point[1];
-                }
-                if (point[0] > maxX) {
-                    maxX = point[0];
-                }
-                if (point[1] > maxY) {
-                    maxY = point[1];
-                }
-            }
-
-            platform.minX = platform.x + minX; // shadowpoints will always coorespond with max and min X
-            platform.maxX = platform.x + maxX;
-            platform.minY = Math.min(platform.y - platform.hypotenuse - (platform.wall ? this.style.wallHeight : 0), platform.y + minY);
-            platform.maxY = Math.max(platform.y + platform.hypotenuse + this.style.platformHeight, platform.y + maxY);
         }
     },
 
     update: function () {
-        // Figure out which platforms are in view. Updates wallsToCheck and endZonesToCheck
+        // Update the nearby-platform lists used for collision checks
+        // Platforms close enough for the player to actually collide with need to be kept
+        this.platformsToCheck.length = 0;
+        this.wallsToCheck.length = 0;
+        this.endZonesToCheck.length = 0;
 
-        this.renderedPlatforms = [];
-        this.wallsToCheck = [];
-        this.endZonesToCheck = [];
+        const playerX = Player.x;
+        const playerY = Player.y;
 
+        // Player's collision polygon is 32x32, so its half-diagonal is about 23.
+        // A platform only matters if its bounding circle overlaps the player by this margin.
+        const NEARBY_MARGIN = 32;
+
+        // NON-WALL platforms near the player (used for landing checks)
         for (const platform of this.platforms) {
-            // Loop through ALL platforms to get renderedPlatforms
-            // FIX all this
-            // let zoomOffsetX = (screenWidth / Player.speedCameraOffset.zoom - screenWidth) / 2;
-            // let zoomOffsetY = (screenHeight / Player.speedCameraOffset.zoom - screenHeight) / 2;
-
-            if (
-                // fix
-                platform.minX < Player.x + midX /* + zoomOffsetX - Player.speedCameraOffset.direction.x*/ && // coming into frame on right side
-                platform.maxX > Player.x - midX /* - zoomOffsetX - Player.speedCameraOffset.direction.x*/ && // coming into frame on left side
-                platform.maxY > Player.y - midY /* - zoomOffsetY - Player.speedCameraOffset.direction.y*/ && // top side
-                platform.minY < Player.y + midY /* + zoomOffsetY - Player.speedCameraOffset.direction.y*/ // bottom side
-            ) {
-                this.renderedPlatforms.push(platform); // ADD platform to renderedPlatforms
-            }
-        } // end of looping through ALL platforms
-
-        for (const platform of this.renderedPlatforms) {
-            // Loop through renderedPlatforms. Update wallsToCheck, endZonesToCheck
             if (platform.wall) {
-                if (
-                    // if wall is close enough to Player that it needs to be checked with Player rotation
-                    platform.x + platform.hypotenuse > Player.x - 25 && // colliding with Player from left
-                    platform.x - platform.hypotenuse < Player.x + 25 && // right side
-                    platform.y + platform.hypotenuse > Player.y - 73 && // top side
-                    platform.y - platform.hypotenuse - this.style.wallHeight < Player.y + 25 // bottom side
-                ) {
-                    // test for Player overlap and rendering z-order
-                    this.wallsToCheck.push(platform); // for checking if Player is colliding with walls in Player.update()
-
-                    // GET PLAYERS LEFTMOST AND RIGHT MOST CORNERS
-                    function sortCornersX(a, b) {
-                        // if return is negative ... a comes first
-                        // if return is positive ... b comes first
-                        // return is 0... nothing is changed
-                        if (a.x < b.x) {
-                            return -1;
-                        }
-                        if (a.x > b.x) {
-                            return 1;
-                        }
-                        return 0;
-                    }
-
-                    // toSorted() isnt supported by old safari
-                    let playerCornersSorted = [...Player.playerPolygon];
-                    playerCornersSorted.sort(sortCornersX);
-                }
+                continue;
             }
 
-            if (platform.endzone) {
-                this.endZonesToCheck.push(platform);
+            const hypotenuse = platform.hypotenuse;
+            if (Math.abs(platform.x - playerX) < hypotenuse + NEARBY_MARGIN && Math.abs(platform.y - playerY) < hypotenuse + NEARBY_MARGIN) {
+                this.platformsToCheck.push(platform);
             }
-        } // end of looping through each rendered platform
+        }
+
+        // Walls close enough to collide with the player
+        for (const wall of this.walls) {
+            const hypotenuse = wall.hypotenuse;
+            if (Math.abs(wall.x - playerX) < hypotenuse + NEARBY_MARGIN && Math.abs(wall.y - playerY) < hypotenuse + NEARBY_MARGIN) {
+                this.wallsToCheck.push(wall);
+            }
+        }
+
+        // End zones near the player
+        for (const endzone of this.endZones) {
+            const hypotenuse = endzone.hypotenuse;
+            if (Math.abs(endzone.x - playerX) < hypotenuse + NEARBY_MARGIN && Math.abs(endzone.y - playerY) < hypotenuse + NEARBY_MARGIN) {
+                this.endZonesToCheck.push(endzone);
+            }
+        }
     },
 };

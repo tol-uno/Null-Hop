@@ -319,51 +319,6 @@ function doPolygonsIntersect(a, b) {
     return true;
 }
 
-function convexHull(points) {
-    // points can be formated either two ways:
-    // [ {x:1, y:1}, {x:2, y:2} ]
-    // [ [1, 1], [2, 2] ]
-    // returns points out in whatever format they where input as
-
-    const isArrayFormat = Array.isArray(points[0]);
-
-    // Normalize to {x, y} format
-    const normalizedPoints = points.map((p) => (isArrayFormat ? { x: p[0], y: p[1] } : p));
-
-    function cross(a, b, o) {
-        return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
-    }
-
-    normalizedPoints.sort((a, b) => (a.x === b.x ? a.y - b.y : a.x - b.x));
-
-    const lower = [];
-    for (let i = 0; i < normalizedPoints.length; i++) {
-        while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], normalizedPoints[i]) <= 0) {
-            lower.pop();
-        }
-        lower.push(normalizedPoints[i]);
-    }
-
-    const upper = [];
-    for (let i = normalizedPoints.length - 1; i >= 0; i--) {
-        while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], normalizedPoints[i]) <= 0) {
-            upper.pop();
-        }
-        upper.push(normalizedPoints[i]);
-    }
-
-    upper.pop();
-    lower.pop();
-    const result = lower.concat(upper);
-
-    // Convert back to original format if needed
-    if (isArrayFormat) {
-        return result.map((p) => [p.x, p.y]);
-    } else {
-        return result;
-    }
-}
-
 function generateColorsFromString(string) {
     // takes in a string and returns a deterministic array of 4 HSL colors
     const hash = Math.abs(string.split("").reduce((h, c) => ((h << 5) - h + c.charCodeAt(0)) | 0, 0));
