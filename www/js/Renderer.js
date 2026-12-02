@@ -680,11 +680,24 @@ class Renderer {
     #updateLightMatrices(yMin, yMax) {
         // UPDATE LIGHT VIEW
         // Light view from a FIXED origin so the shadow map can be texel-snapped
+        const lightVector = this.#mapData.lightVector;
+        const lightIsVertical = Math.abs(lightVector[1]) > 0.999;
+
         mat4_lookAt(
-            this.#lightView, // Output Matrix
-            new Vector2D3D(0, 0, 0), // light POSITION
-            new Vector2D3D(this.#mapData.lightVector[0], this.#mapData.lightVector[1], this.#mapData.lightVector[2]), // light Direction Vector (where to look)
-            Math.abs(this.#mapData.lightVector[1]) > 0.999 ? new Vector2D3D(0, 0, -1) : new Vector2D3D(0, 1, 0), // Up Vector. Swap with alternative up vector when light vector comes close to vertical
+            // Output Matrix
+            this.#lightView,
+            // light POSITION
+            0,
+            0,
+            0,
+            // light Direction Vector (where to look)
+            lightVector[0],
+            lightVector[1],
+            lightVector[2],
+            // Up Vector. Swap with alternative up vector when light vector comes close to vertical
+            0,
+            lightIsVertical ? 0 : 1,
+            lightIsVertical ? -1 : 0,
         );
 
         // Project the 8 corners of the visible world box into light space (column-major) idk what column major means...
@@ -917,12 +930,22 @@ class Renderer {
         this.#updateCameraProjection(yMin, yMax); // could do yMin - 1 to include ground cubes bottom
 
         // UPDATE VIEW
+        // Camera looks down at 45deg angle
         mat4_lookAt(
+            // output matrix
             this.#view,
-            // Camera looks down at 45deg angle
-            new Vector2D3D(this.#camera.x, CAMERA_EYE_HEIGHT, this.#camera.z + CAMERA_EYE_Z_OFFSET), // eye (camera position)
-            new Vector2D3D(this.#camera.x, 0, this.#camera.z), // center (look at)
-            new Vector2D3D(0, 1, 0), // Up
+            // eye (camera position)
+            this.#camera.x,
+            CAMERA_EYE_HEIGHT,
+            this.#camera.z + CAMERA_EYE_Z_OFFSET,
+            // center (look at)
+            this.#camera.x,
+            0,
+            this.#camera.z,
+            // Up
+            0,
+            1,
+            0,
         );
 
         this.#updatePlayerInstanceArraysAndBuffers(playerX, playerY, playerZ, playerAngleRad);
