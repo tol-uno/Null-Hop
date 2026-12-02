@@ -1,6 +1,7 @@
 const Player = {
     wish_velocity: new Vector2D3D(0, 0),
     velocity: new Vector2D3D(0, 0),
+    wallCollisionNormal: new Vector2D3D(0, 0), // reusable vector for wall collision normals
     currentSpeedProjected: 0,
     addSpeed: 0, // initialized here so that userInterface can access for debug
 
@@ -447,7 +448,7 @@ const Player = {
             collisionY = -closestX * Math.sin(-wall.angleRad) + closestY * Math.cos(-wall.angleRad) + wall.y;
 
             // Calculate normal vector of collision
-            const normalVector = new Vector2D3D(player.x - collisionX, player.y - collisionY);
+            const normalVector = player.wallCollisionNormal.set(player.x - collisionX, player.y - collisionY);
             if (playerInsideWall) {
                 // if inside the wall the vector needs to be flipped to point the right way
                 normalVector.x *= -1;

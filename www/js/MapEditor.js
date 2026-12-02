@@ -19,6 +19,7 @@ const MapEditor = {
     zoomVelocity: 0, // Positive zoomVel means momentum zooming in, negative is momentum zooming out.
     zoomVelocityAverager: new Averager(6),
     previousZoom: 1, // used for zoom velocity/momentum
+    resizeDragVector: new Vector2D3D(0, 0), // reusable vector for platform resize dragging
 
     screen: {
         // where the view is located realative to the map origin
@@ -1461,8 +1462,9 @@ const MapEditor = {
         // that vector then needs to be converted back to map scale
         const scaleX = MapEditor.screen.width / screenWidthUI;
         const scaleY = MapEditor.screen.height / screenHeightUI;
-        const drag = new Vector2D3D((btnPos.x - offsetX - pinnedX_screen) * scaleX, (btnPos.y - offsetY - pinnedY_screen) * scaleY);
-        const rotated = drag.clone().rotate(-platform.angle);
+        const rotated = MapEditor.resizeDragVector
+            .set((btnPos.x - offsetX - pinnedX_screen) * scaleX, (btnPos.y - offsetY - pinnedY_screen) * scaleY)
+            .rotate(-platform.angle);
 
         // set width and height using rotatedDragFromPinned
         platform.width = Math.round(widthSign * rotated.x);
