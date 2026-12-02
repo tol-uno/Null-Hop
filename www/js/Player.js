@@ -97,8 +97,8 @@ const Player = {
             if (this.jumpValue < 0) {
                 this.jumpValue = 0;
 
-                if (!this.checkCollision(GameMap.renderedPlatforms.filter((platform) => platform.wall == 0))) {
-                    // checkCollision on platforms in renderedPlatforms array with walls removed
+                if (!this.checkCollision(GameMap.platformsToCheck)) {
+                    // checkCollision on the nearby platforms (non-walls)
                     // Hit water
                     AudioHandler.playAudio(AudioHandler.splashBuffer, { volume: 0.4 });
                     this.speedCameraOffset.zoomAverager.clear();
