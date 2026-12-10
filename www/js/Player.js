@@ -2,6 +2,7 @@ const Player = {
     wish_velocity: new Vector2D3D(0, 0),
     velocity: new Vector2D3D(0, 0),
     wallCollisionNormal: new Vector2D3D(0, 0), // reusable vector for wall collision normals
+    wallCollisionPoint: new Vector2D3D(0, 0), // reusable vectore for collision points between player and walls
     currentSpeedProjected: 0,
     addSpeed: 0, // initialized here so that userInterface can access for debug
 
@@ -66,22 +67,24 @@ const Player = {
             // CHECK IF COLLIDING WITH WALLS could move to abstracted function
 
             for (const wall of GameMap.wallsToCheck) {
-                const collisionData = this.getPlayerWallCollision(Player, wall);
-                if (collisionData.collided) {
-                    // SET VELOCITY AFTER COLLISION
+                if (this.checkWallCollision(wall)) {
+                    // returns true when the player and this wall are colliding
+                    // if the collision occurs, wallCollisionNormal and wallCollisionPoint vectors gets set accordingly
+
                     // Calculate the dot product of player movement vector and wall normal vector
-                    const dotProduct = this.velocity.x * collisionData.normal.x + this.velocity.y * collisionData.normal.y;
+                    const dotProduct = this.velocity.dotProduct(this.wallCollisionNormal);
 
                     // If the dot product is negative, it means the player is moving towards the wall
                     if (dotProduct < 0) {
+                        // SET VELOCITY AFTER COLLISION
                         // Remove the component of player movement vector that's in the direction of the wall
-                        this.velocity.x -= dotProduct * collisionData.normal.x;
-                        this.velocity.y -= dotProduct * collisionData.normal.y;
+                        this.velocity.x -= dotProduct * this.wallCollisionNormal.x;
+                        this.velocity.y -= dotProduct * this.wallCollisionNormal.y;
                     }
 
                     // bounce player backwards from being inside wall
-                    this.x = collisionData.collisionPoint.x + collisionData.normal.x * 20;
-                    this.y = collisionData.collisionPoint.y + collisionData.normal.y * 20;
+                    this.x = this.wallCollisionPoint.x + this.wallCollisionNormal.x * 18;
+                    this.y = this.wallCollisionPoint.y + this.wallCollisionNormal.y * 18;
                 }
             }
 
@@ -101,7 +104,7 @@ const Player = {
                     // checkCollision on the nearby platforms (non-walls)
                     // Hit water
                     AudioHandler.playAudio(AudioHandler.splashBuffer, { volume: 0.4 });
-                    this.speedCameraOffset.zoomAverager.clear();
+                    this.speedCameraOffset.zoomAverager.clear(); // this could be moved into teleportPlayer()
                     this.teleportPlayer(); // takes care of changing player angle and updating playerPolygon
                 } else {
                     // Landed on platform
@@ -139,7 +142,7 @@ const Player = {
             // CHECK if colliding with checkpoint triggers
             // Used in checkpoint loop to get minumum distance to line segment from point
 
-            for (const checkpoint of GameMap.checkpoints) {
+            for (const [index, checkpoint] of GameMap.checkpoints.entries()) {
                 const distance = this.distanceFromPointToLineSegment(
                     this.x,
                     this.y,
@@ -151,9 +154,9 @@ const Player = {
                 // console.log("distance to " + checkpoint + ": " + distance)
 
                 if (distance <= 16) {
-                    // COLLIDING WITH CP TRIGGER
-                    this.checkpointIndex = GameMap.checkpoints.indexOf(checkpoint); // could do this with a callback index function?
-                    // console.log(this.checkpointIndex);
+                    // COLLIDING WITH CHECKPOINT TRIGGER
+                    this.checkpointIndex = index;
+                    break;
                 }
             }
 
@@ -381,95 +384,104 @@ const Player = {
         this.updatePlayerPolygon();
     },
 
-    getPlayerWallCollision: function (player, wall) {
+    checkWallCollision: function (wall) {
+        // side effects: sets this.wallCollisionNormal and this.wallCollisionPoint
+
+        const cosNegWallAngle = Math.cos(-wall.angleRad);
+        const sinNegWallAngle = Math.sin(-wall.angleRad);
+        const wallHalfWidth = wall.width / 2;
+        const wallHalfHeight = wall.height / 2;
+
         // Calculate relative position of player to the center of the wall
-        const relativeX = player.x - wall.x;
-        const relativeY = player.y - wall.y;
+        const relativeX = this.x - wall.x;
+        const relativeY = this.y - wall.y;
 
         // Rotate the relative position of the player around the origin (center of the wall)
-        const rotatedX = relativeX * Math.cos(-wall.angleRad) - relativeY * Math.sin(-wall.angleRad);
-        const rotatedY = relativeX * Math.sin(-wall.angleRad) + relativeY * Math.cos(-wall.angleRad);
+        const rotatedX = relativeX * cosNegWallAngle - relativeY * sinNegWallAngle;
+        const rotatedY = relativeX * sinNegWallAngle + relativeY * cosNegWallAngle;
 
         // Calculate closest point on the rotated rectangle to the player
-        let closestX = Math.max(-wall.width / 2, Math.min(rotatedX, wall.width / 2));
-        let closestY = Math.max(-wall.height / 2, Math.min(rotatedY, wall.height / 2));
+        let closestX = Math.max(-wallHalfWidth, Math.min(rotatedX, wallHalfWidth));
+        let closestY = Math.max(-wallHalfHeight, Math.min(rotatedY, wallHalfHeight));
 
         // Check if the closest point is within the player's circle
-        const distanceX = rotatedX - closestX;
-        const distanceY = rotatedY - closestY;
-        const distanceSquared = distanceX * distanceX + distanceY * distanceY;
+        const dx = rotatedX - closestX;
+        const dy = rotatedY - closestY;
+        const distanceSquared = dx * dx + dy * dy;
 
-        if (distanceSquared <= 18 * 18) {
-            // 16 is the player's collision radius (18 is used)
-            // Collision detected
-
-            let collisionX, collisionY;
-            let playerInsideWall = false;
-
-            // Check if the center of player is inside the wall
-            if (rotatedX >= -wall.width / 2 && rotatedX <= wall.width / 2 && rotatedY >= -wall.height / 2 && rotatedY <= wall.height / 2) {
-                playerInsideWall = true;
-
-                // If inside, find the nearest edge
-                const halfWidth = wall.width / 2;
-                const halfHeight = wall.height / 2;
-                const dxLeft = halfWidth + rotatedX; // Distance to the left edge
-                const dxRight = halfWidth - rotatedX; // Distance to the right edge
-                const dyTop = halfHeight + rotatedY; // Distance to the top edge
-                const dyBottom = halfHeight - rotatedY; // Distance to the bottom edge
-                const minDx = Math.min(dxLeft, dxRight);
-                const minDy = Math.min(dyTop, dyBottom);
-
-                if (minDx < minDy) {
-                    // Nearest edge is left or right
-                    if (dxLeft < dxRight) {
-                        // Left edge
-                        closestX = -wall.width / 2;
-                    } else {
-                        // Right edge
-                        closestX = wall.width / 2;
-                    }
-                    collisionY = -closestX * Math.sin(-wall.angleRad) + closestY * Math.cos(-wall.angleRad) + wall.y;
-                } else {
-                    // Nearest edge is top or bottom
-                    if (dyTop < dyBottom) {
-                        // Top edge
-                        closestY = -wall.height / 2;
-                    } else {
-                        // Bottom edge
-                        closestY = wall.height / 2;
-                    }
-                    collisionX = closestX * Math.cos(-wall.angleRad) + closestY * Math.sin(-wall.angleRad) + wall.x;
-                }
-            }
-
-            // Calculate global collision point by moving closestX/Y into global coords by rotating and translating it
-            collisionX = closestX * Math.cos(-wall.angleRad) + closestY * Math.sin(-wall.angleRad) + wall.x;
-            collisionY = -closestX * Math.sin(-wall.angleRad) + closestY * Math.cos(-wall.angleRad) + wall.y;
-
-            // Calculate normal vector of collision
-            const normalVector = player.wallCollisionNormal.set(player.x - collisionX, player.y - collisionY);
-            if (playerInsideWall) {
-                // if inside the wall the vector needs to be flipped to point the right way
-                normalVector.x *= -1;
-                normalVector.y *= -1;
-            }
-            normalVector.normalize(1); // Normalize the vector
-
-            return {
-                collided: true,
-                normal: normalVector,
-                collisionPoint: {
-                    x: collisionX,
-                    y: collisionY,
-                },
-            };
+        // 16 is the player's real cicular radius (18 is used for padding)
+        if (distanceSquared > 18 * 18) {
+            // No collision
+            return false;
         }
 
-        // No collision detected
-        return {
-            collided: false,
-        };
+        // Collision detected
+
+        let playerInsideWall = false;
+        let normalX, normalY;
+
+        // Check if the center of player is INSIDE the wall
+        if (
+            (rotatedX >= -wallHalfWidth && rotatedX <= wallHalfWidth && rotatedY >= -wallHalfHeight && rotatedY <= wallHalfHeight) ||
+            distanceSquared <= 1e-12 // if distance from boundary is really small treat it as if player is in wall
+        ) {
+            playerInsideWall = true;
+
+            // If inside, find the nearest edge
+            const dxLeft = wallHalfWidth + rotatedX; // Distance to the left edge
+            const dxRight = wallHalfWidth - rotatedX; // Distance to the right edge
+            const dyTop = wallHalfHeight + rotatedY; // Distance to the top edge
+            const dyBottom = wallHalfHeight - rotatedY; // Distance to the bottom edge
+            const minDx = Math.min(dxLeft, dxRight);
+            const minDy = Math.min(dyTop, dyBottom);
+
+            if (minDx < minDy) {
+                // Nearest edge is left or right
+                if (dxLeft < dxRight) {
+                    // Left edge
+                    closestX = -wallHalfWidth;
+                    normalX = -cosNegWallAngle;
+                    normalY = sinNegWallAngle;
+                } else {
+                    // Right edge
+                    closestX = wallHalfWidth;
+                    normalX = cosNegWallAngle;
+                    normalY = -sinNegWallAngle;
+                }
+            } else {
+                // Nearest edge is top or bottom
+                if (dyTop < dyBottom) {
+                    // Top edge
+                    closestY = -wallHalfHeight;
+                    normalX = -sinNegWallAngle;
+                    normalY = -cosNegWallAngle;
+                } else {
+                    // Bottom edge
+                    closestY = wallHalfHeight;
+                    normalX = sinNegWallAngle;
+                    normalY = cosNegWallAngle;
+                }
+            }
+        }
+
+        const collisionX = closestX * cosNegWallAngle + closestY * sinNegWallAngle + wall.x;
+        const collisionY = -closestX * sinNegWallAngle + closestY * cosNegWallAngle + wall.y;
+
+        // Calculate global collision point by moving closestX/Y into global coords by rotating and translating it
+        this.wallCollisionPoint.set(collisionX, collisionY);
+
+        if (!playerInsideWall) {
+            const distanceX = this.x - collisionX;
+            const distanceY = this.y - collisionY;
+            const length = Math.sqrt(distanceX * distanceX + distanceY * distanceY); // pythagorean theorem
+            normalX = distanceX / length; // normalizes
+            normalY = distanceY / length;
+        }
+
+        // set normal vector of collision
+        this.wallCollisionNormal.set(normalX, normalY);
+
+        return true; // collision was detected
     },
 
     distanceFromPointToLineSegment: function (x, y, x1, y1, x2, y2) {
@@ -510,13 +522,7 @@ const Player = {
 
     checkCollision: function (arrayOfPlatformsToCheck) {
         for (const platform of arrayOfPlatformsToCheck) {
-            // once parsemap gives these corners in global coordinates this will no longer be needed
-            const platformPolygon = platform.corners.map(([x, y]) => ({
-                x: platform.x + x,
-                y: platform.y + y,
-            }));
-
-            if (doPolygonsIntersect(this.playerPolygon, platformPolygon)) {
+            if (doPolygonsIntersect(this.playerPolygon, platform.globalCorners)) {
                 return true; // breaks out of loop once at least one collision is detected
             }
         }

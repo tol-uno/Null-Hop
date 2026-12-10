@@ -257,6 +257,29 @@ function updatePolygon(polygon, x, y, width, height, angle) {
     return polygon;
 }
 
+// Updates platform's global corner points
+// Platform's local corners are [x, y] arrays relative to platform center
+function setPlatformGlobalCorners(platform) {
+    let globalCorners = platform.globalCorners;
+    if (!globalCorners) {
+        globalCorners = platform.globalCorners = [
+            { x: 0, y: 0 },
+            { x: 0, y: 0 },
+            { x: 0, y: 0 },
+            { x: 0, y: 0 },
+        ];
+    }
+
+    const x = platform.x;
+    const y = platform.y;
+    for (let i = 0; i < platform.corners.length; i++) {
+        globalCorners[i].x = platform.corners[i][0] + x;
+        globalCorners[i].y = platform.corners[i][1] + y;
+    }
+
+    return globalCorners;
+}
+
 /**
 @param a an array of connected points [{x:, y:}, {x:, y:},...] that form a closed polygon
 @param b an array of connected points [{x:, y:}, {x:, y:},...] that form a closed polygon
@@ -264,58 +287,59 @@ function updatePolygon(polygon, x, y, width, height, angle) {
 https://stackoverflow.com/questions/10962379/how-to-check-intersection-between-2-rotated-rectangles
 */
 function doPolygonsIntersect(a, b) {
-    const polygons = [a, b];
-    let minA, maxA, projected, i, i1, j, minB, maxB;
+    // Separating Axis Theorem (SAT): if any edge normal separates the two polygons, they do not intersect.
+    let minA, maxA, minB, maxB, projected, i, j, p1, p2, normalX, normalY;
 
-    for (i = 0; i < polygons.length; i++) {
-        // for each polygon, look at each edge of the polygon, and determine if it separates
-        // the two shapes
-        const polygon = polygons[i];
-        for (i1 = 0; i1 < polygon.length; i1++) {
-            // grab 2 vertices to create an edge
-            const i2 = (i1 + 1) % polygon.length;
-            const p1 = polygon[i1];
-            const p2 = polygon[i2];
+    for (i = 0; i < a.length; i++) {
+        p1 = a[i];
+        p2 = a[(i + 1) % a.length];
+        normalX = p2.y - p1.y;
+        normalY = p1.x - p2.x;
 
-            // find the line perpendicular to this edge
-            const normal = {
-                x: p2.y - p1.y,
-                y: p1.x - p2.x,
-            };
+        minA = maxA = normalX * a[0].x + normalY * a[0].y;
+        for (j = 1; j < a.length; j++) {
+            projected = normalX * a[j].x + normalY * a[j].y;
+            if (projected < minA) minA = projected;
+            if (projected > maxA) maxA = projected;
+        }
 
-            minA = maxA = undefined;
-            // for each vertex in the first shape, project it onto the line perpendicular to the edge
-            // and keep track of the min and max of these values
-            for (j = 0; j < a.length; j++) {
-                projected = normal.x * a[j].x + normal.y * a[j].y;
-                if (minA == null || projected < minA) {
-                    minA = projected;
-                }
-                if (maxA == null || projected > maxA) {
-                    maxA = projected;
-                }
-            }
+        minB = maxB = normalX * b[0].x + normalY * b[0].y;
+        for (j = 1; j < b.length; j++) {
+            projected = normalX * b[j].x + normalY * b[j].y;
+            if (projected < minB) minB = projected;
+            if (projected > maxB) maxB = projected;
+        }
 
-            // for each vertex in the second shape, project it onto the line perpendicular to the edge
-            // and keep track of the min and max of these values
-            minB = maxB = undefined;
-            for (j = 0; j < b.length; j++) {
-                projected = normal.x * b[j].x + normal.y * b[j].y;
-                if (minB == null || projected < minB) {
-                    minB = projected;
-                }
-                if (maxB == null || projected > maxB) {
-                    maxB = projected;
-                }
-            }
-
-            // if there is no overlap between the projects, the edge we are looking at separates the two
-            // polygons, and we know there is no overlap
-            if (maxA < minB || maxB < minA) {
-                return false;
-            }
+        if (maxA < minB || maxB < minA) {
+            return false;
         }
     }
+
+    for (i = 0; i < b.length; i++) {
+        p1 = b[i];
+        p2 = b[(i + 1) % b.length];
+        normalX = p2.y - p1.y;
+        normalY = p1.x - p2.x;
+
+        minA = maxA = normalX * a[0].x + normalY * a[0].y;
+        for (j = 1; j < a.length; j++) {
+            projected = normalX * a[j].x + normalY * a[j].y;
+            if (projected < minA) minA = projected;
+            if (projected > maxA) maxA = projected;
+        }
+
+        minB = maxB = normalX * b[0].x + normalY * b[0].y;
+        for (j = 1; j < b.length; j++) {
+            projected = normalX * b[j].x + normalY * b[j].y;
+            if (projected < minB) minB = projected;
+            if (projected > maxB) maxB = projected;
+        }
+
+        if (maxA < minB || maxB < minA) {
+            return false;
+        }
+    }
+
     return true;
 }
 

@@ -65,6 +65,7 @@ const GameMap = {
         // Each platform contains its local corners and hypotenuse
         for (const platform of jsonData.platforms) {
             // LOOP THROUGH PLATFORMS TO POPULATE platforms, walls, AND endzone ARRAYS
+            setPlatformGlobalCorners(platform);
             this.platforms.push(platform);
             if (platform.wall) {
                 this.walls.push(platform);
