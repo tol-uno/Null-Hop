@@ -19,7 +19,8 @@ const btn_resetSettings = new uiElement(
 
             UserInterface.settings = {
                 sensitivity: 1.0,
-                volume: 0.5,
+                sfxVolume: 0.5,
+                musicVolume: 0.5,
                 debugText: 0,
                 strafeHUD: 1,
                 playTutorial: 1,
@@ -28,11 +29,13 @@ const btn_resetSettings = new uiElement(
 
             // sync all settings buttons / sliders with new reset settings
             UserInterface.setSliderValue(slider_sensitivity, UserInterface.settings.sensitivity);
-            UserInterface.setSliderValue(slider_volume, UserInterface.settings.volume);
+            UserInterface.setSliderValue(slider_sfxVolume, UserInterface.settings.sfxVolume);
+            UserInterface.setSliderValue(slider_musicVolume, UserInterface.settings.musicVolume);
             UserInterface.setToggleState(toggle_debugText, UserInterface.settings.debugText);
-            UserInterface.removeUiElement(ui_debugText)
+            UserInterface.removeUiElement(ui_debugText);
             UserInterface.setToggleState(toggle_strafeHUD, UserInterface.settings.strafeHUD);
-            AudioHandler.setVolume(UserInterface.settings.volume);
+            AudioHandler.setSfxVolume(UserInterface.settings.sfxVolume);
+            AudioHandler.setMusicVolume(UserInterface.settings.musicVolume);
 
             console.log("Records And Settings Cleared");
         }

@@ -22,9 +22,13 @@ const AudioHandler = {
         document.addEventListener("pause", () => this.audioContext?.suspend());
         document.addEventListener("resume", () => this.audioContext?.resume());
 
-        this.gainNode = this.audioContext.createGain();
-        this.gainNode.gain.value = 0; // starts silent before settings apply actual value
-        this.gainNode.connect(this.audioContext.destination);
+        this.sfxGainNode = this.audioContext.createGain();
+        this.sfxGainNode.gain.value = 0; // starts silent before settings apply actual value
+        this.sfxGainNode.connect(this.audioContext.destination);
+
+        this.musicGainNode = this.audioContext.createGain();
+        this.musicGainNode.gain.value = 0; // starts silent before settings apply actual value
+        this.musicGainNode.connect(this.audioContext.destination);
 
         await this.createBuffers();
     },
@@ -50,7 +54,7 @@ const AudioHandler = {
     },
 
     playAudio: function (audioBuffer, options = {}) {
-        // options: {loop: true, volume: 0.5,}
+        // options: {loop: true, volume: 0.5, offset, duration, channel: "sfx"|"music"}
         const bufferSource = this.audioContext.createBufferSource();
         bufferSource.buffer = audioBuffer;
         bufferSource.loop = options.loop || false;
@@ -59,8 +63,9 @@ const AudioHandler = {
         const individualGainNode = this.audioContext.createGain();
         individualGainNode.gain.value = options.volume !== undefined ? options.volume : 1.0;
 
-        // Connect: source -> individual gain -> global gain ( -> destination already connected in init)
-        bufferSource.connect(individualGainNode).connect(this.gainNode);
+        // Connect: source -> individual gain -> channel gain ( -> destination already connected in init)
+        const channelGainNode = options.channel === "music" ? this.musicGainNode : this.sfxGainNode; // defaults to sfx channel
+        bufferSource.connect(individualGainNode).connect(channelGainNode);
 
         const offset = options.offset || 0;
         if (options.duration) {
@@ -91,11 +96,15 @@ const AudioHandler = {
         const musicBuffer = await this.getAudioBuffer(fileName);
 
         // Play the new music loop
-        this.currentMusicSource = this.playAudio(musicBuffer, { loop: true });
+        this.currentMusicSource = this.playAudio(musicBuffer, { loop: true, channel: "music" });
     },
 
-    setVolume: function (value) {
-        this.gainNode.gain.setTargetAtTime(value, this.audioContext.currentTime, 0.1);
+    setSfxVolume: function (value) {
+        this.sfxGainNode.gain.setTargetAtTime(value, this.audioContext.currentTime, 0.1);
+    },
+
+    setMusicVolume: function (value) {
+        this.musicGainNode.gain.setTargetAtTime(value, this.audioContext.currentTime, 0.1);
     },
 
     playButtonPressRelease(type) {

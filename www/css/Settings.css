@@ -1,27 +1,34 @@
 #slider_sensitivity {
     position: absolute;
-    top: 12%;
+    top: 8%;
     left: 18%;
     width: 40%;
 }
 
-#slider_volume {
+#slider_sfxVolume {
     position: absolute;
-    top: 32%;
+    top: 27%;
+    left: 18%;
+    width: 40%;
+}
+
+#slider_musicVolume {
+    position: absolute;
+    top: 46%;
     left: 18%;
     width: 40%;
 }
 
 #toggle_debugText {
     position: absolute;
-    top: 56%;
+    top: 66%;
     left: 18%;
     width: 40%;
 }
 
 #toggle_strafeHUD {
     position: absolute;
-    top: 72%;
+    top: 80%;
     left: 18%;
     width: 40%;
 }
@@ -38,25 +45,31 @@
 
 @media (orientation: portrait) {
     #slider_sensitivity {
-        top: 25%;
+        top: 20%;
         left: 10%;
         width: 80%;
     }
 
-    #slider_volume {
-        top: 35%;
+    #slider_sfxVolume {
+        top: 30%;
+        left: 10%;
+        width: 80%;
+    }
+
+    #slider_musicVolume {
+        top: 40%;
         left: 10%;
         width: 80%;
     }
 
     #toggle_debugText {
-        top: 50%;
+        top: 52%;
         left: 10%;
         width: 80%;
     }
 
     #toggle_strafeHUD {
-        top: 60%;
+        top: 62%;
         left: 10%;
         width: 80%;
     }

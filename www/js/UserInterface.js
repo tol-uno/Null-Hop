@@ -14,7 +14,8 @@ const UserInterface = {
 
     settings: {
         sensitivity: 1.0,
-        volume: 0.5,
+        sfxVolume: 0.5,
+        musicVolume: 0.5,
         debugText: 0,
         strafeHUD: 1,
         playTutorial: 1,
@@ -156,7 +157,15 @@ const UserInterface = {
         //  UI GROUPS
         // ===========
         this.uiGroup_mainMenu = new Set([ui_menuBackground, ui_mainTitle, btn_play, btn_settings, btn_mapEditor]);
-        this.uiGroup_settings = new Set([btn_mainMenu, slider_sensitivity, slider_volume, toggle_debugText, toggle_strafeHUD, btn_resetSettings]);
+        this.uiGroup_settings = new Set([
+            btn_mainMenu,
+            slider_sensitivity,
+            slider_sfxVolume,
+            slider_musicVolume,
+            toggle_debugText,
+            toggle_strafeHUD,
+            btn_resetSettings,
+        ]);
         this.uiGroup_standardMapBrowser = new Set([
             btn_mainMenu,
             btn_customMaps,
@@ -296,10 +305,22 @@ const UserInterface = {
             ...loadedSettings,
         };
 
+        // // Migrate legacy single-volume setting
+        // if (loadedSettings.volume !== undefined) {
+        //     if (loadedSettings.sfxVolume === undefined) {
+        //         this.settings.sfxVolume = loadedSettings.volume;
+        //     }
+        //     if (loadedSettings.musicVolume === undefined) {
+        //         this.settings.musicVolume = loadedSettings.volume;
+        //     }
+        // }
+        // delete this.settings.volume;
+
         this.writeSettings();
 
         // Sync
-        AudioHandler.setVolume(this.settings.volume);
+        AudioHandler.setSfxVolume(this.settings.sfxVolume);
+        AudioHandler.setMusicVolume(this.settings.musicVolume);
 
         if (this.settings.debugText) {
             // ui_debugText shouldn't ever get added to activeGroup because it would get removed on a ui group switches
