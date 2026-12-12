@@ -34,9 +34,9 @@
         <meta
             http-equiv="Content-Security-Policy"
             content="default-src 'self' data: https://ssl.gstatic.com 'unsafe-eval'; 
-        style-src 'self' 'unsafe-inline'; 
-        media-src 'self' file:; 
-        img-src 'self' blob: data: content:;"
+                style-src 'self' 'unsafe-inline'; 
+                media-src *;
+                img-src 'self' blob: data: content:;"
         />
 
         <meta name="format-detection" content="telephone=no" />
@@ -50,9 +50,6 @@
         <canvas id="player-canvas" class="hidden"></canvas>
 
         <div id="ui-container"></div>
-
-        <audio id="surfacing" src="assets/audio/surfacing.mp3"></audio>
-        <audio id="JumpSFX" src="assets/audio/JumpSFX.mp3"></audio>
 
         <script src="cordova.js"></script>
         <script src="js/index.js"></script>

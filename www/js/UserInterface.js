@@ -274,6 +274,7 @@ const UserInterface = {
         this.uiGroup_confirmDiscard = new Set([btn_cancel, ui_mapEditorSaveText, btn_confirmDeleteEdits]);
 
         this.switchToUiGroup(UserInterface.uiGroup_mainMenu);
+        AudioHandler.playLoopedMusic("surfacing.mp3");
     },
 
     getSettings: async function () {
@@ -614,7 +615,10 @@ const UserInterface = {
 
             // buttons & toggles
             if (uiElement.type === "button" || uiElement.type === "toggle") {
-                uiElement.domReference.classList.add("pressed");
+                if (!uiElement.domReference.classList.contains("pressed")) {
+                    uiElement.domReference.classList.add("pressed");
+                    AudioHandler.playButtonPressRelease("press");
+                }
             }
 
             // sliders
@@ -622,8 +626,11 @@ const UserInterface = {
                 // Note: these dont use UiElement.domReference because .handle is attached
                 // right to uiElement and is a reference to a dom element on its own
                 if (uiElement.handle.contains(hit)) {
-                    uiElement.handle.classList.add("pressed");
-                    uiElement.domReference.dataset.touchid = id;
+                    if (!uiElement.handle.classList.contains("pressed")) {
+                        uiElement.handle.classList.add("pressed");
+                        uiElement.domReference.dataset.touchid = id;
+                        AudioHandler.playButtonPressRelease("press");
+                    }
                 }
             }
         }
@@ -649,14 +656,16 @@ const UserInterface = {
                 const isPressed = uiElement.domReference.classList.contains("pressed");
                 const isUnderFinger = hit && uiElement.domReference.contains(hit);
 
-                // this tries to untoggle all buttons even if they weren't released on. This is silly. FIX probably
-                uiElement.domReference.classList.remove("pressed");
+                if (isPressed) {
+                    uiElement.domReference.classList.remove("pressed");
+                    AudioHandler.playButtonPressRelease("release");
 
-                if (isPressed && isUnderFinger && (this.gamestate !== 2 || (this.gamestate === 2 && MapBrowser.scrollVel === 0))) {
-                    // if not scrolling in Map Browser trigger button/toggle like normal
-                    uiElement.func();
-                    editorIgnoreRelease = true;
-                    break;
+                    if (isUnderFinger && (this.gamestate !== 2 || (this.gamestate === 2 && MapBrowser.scrollVel === 0))) {
+                        // if not scrolling in Map Browser trigger button/toggle like normal
+                        uiElement.func();
+                        editorIgnoreRelease = true;
+                        break;
+                    }
                 }
             }
 
@@ -669,6 +678,7 @@ const UserInterface = {
                 uiElement.func();
                 // need to use uiElement instead of uiElement.domReference because .handle isnt attached to domReference
                 uiElement.handle.classList.remove("pressed");
+                AudioHandler.playButtonPressRelease("release");
                 uiElement.domReference.dataset.touchid = null;
                 editorIgnoreRelease = true;
                 break;

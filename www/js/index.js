@@ -17,12 +17,11 @@ let midY = null;
 let midX_UI = null; // middle of standard CSS canvas since UI is position on unscaled canvas
 let midY_UI = null;
 
-
-function onDeviceReady() {
+async function onDeviceReady() {
     // Called on page load in HMTL
 
     TouchHandler.init();
-    AudioHandler.init();
+    await AudioHandler.init();
 
     CanvasArea.start();
     PlayerCanvas.start();
@@ -35,7 +34,6 @@ function onDeviceReady() {
 
 // CALLED EVERY FRAME
 function updateGameArea() {
-
     dt = (performance.now() - prevDateNow) / 1000; // Delta Time for FPS independence. dt = amount of seconds between frames
     prevDateNow = performance.now();
 

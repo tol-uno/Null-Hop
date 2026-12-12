@@ -2,31 +2,45 @@ const AudioHandler = {
     // use cordova file plugin to read mp3 data
     // use web audio to play sounds
 
-    init: function () {
+    buttonSfxMap: {
+        press: [0.25, 0.45, 0.65],
+        release: [1.05, 1.25, 1.45],
+        duration: 0.18, // gaps between sounds are 0.2s
+    },
+
+    init: async function () {
         this.audioContext = new AudioContext();
 
-        // Fallback incase browser supsends audio intil user input
+        // Fallback in case browser suspends audio until user input
         if (this.audioContext.state === "suspended") {
             const resume = () => {
                 this.audioContext.resume();
             };
-            document.body.addEventListener("touchend", resume, { once: true });
+            document.addEventListener("touchend", resume, { once: true });
         }
 
-        this.gainNode = this.audioContext.createGain();
+        document.addEventListener("pause", () => this.audioContext?.suspend());
+        document.addEventListener("resume", () => this.audioContext?.resume());
 
-        this.createBuffers();
+        this.gainNode = this.audioContext.createGain();
+        this.gainNode.gain.value = 0; // starts silent before settings apply actual value
+        this.gainNode.connect(this.audioContext.destination);
+
+        await this.createBuffers();
     },
 
     createBuffers: async function () {
-        // also plays menu music for testing
+        const [jump, splash, success, button] = await Promise.all([
+            this.getAudioBuffer("JumpSFX.mp3"),
+            this.getAudioBuffer("splash.mp3"),
+            this.getAudioBuffer("success.mp3"),
+            this.getAudioBuffer("buttonPressRelease.mp3"),
+        ]);
 
-        this.JumpSFXBuffer = await this.getAudioBuffer("JumpSFX.mp3");
-        this.splashBuffer = await this.getAudioBuffer("splash.mp3");
-        this.successBuffer = await this.getAudioBuffer("success.mp3");
-
-        // await this.playLoopedMusic("600hz.mp3");
-        await this.playLoopedMusic("surfacing.mp3");
+        this.JumpSFXBuffer = jump;
+        this.splashBuffer = splash;
+        this.successBuffer = success;
+        this.buttonBuffer = button;
     },
 
     getAudioBuffer: async function (fileName) {
@@ -36,7 +50,7 @@ const AudioHandler = {
     },
 
     playAudio: function (audioBuffer, options = {}) {
-        // options: {loop: true, volume: 0.5}
+        // options: {loop: true, volume: 0.5,}
         const bufferSource = this.audioContext.createBufferSource();
         bufferSource.buffer = audioBuffer;
         bufferSource.loop = options.loop || false;
@@ -45,14 +59,22 @@ const AudioHandler = {
         const individualGainNode = this.audioContext.createGain();
         individualGainNode.gain.value = options.volume !== undefined ? options.volume : 1.0;
 
-        // Connect: source -> individual gain -> global gain -> destination
-        bufferSource
-            .connect(individualGainNode)
-            .connect(this.gainNode)
-            .connect(this.audioContext.destination);
+        // Connect: source -> individual gain -> global gain ( -> destination already connected in init)
+        bufferSource.connect(individualGainNode).connect(this.gainNode);
 
-        // bufferSource.start(options.when || 0); // allows for "when" param
-        bufferSource.start();
+        const offset = options.offset || 0;
+        if (options.duration) {
+            bufferSource.start(0, offset, options.duration); // 0 is the "when" param. it starts playing immediately
+        } else {
+            bufferSource.start(0, offset);
+        }
+
+        if (!options.loop) {
+            bufferSource.onended = () => {
+                bufferSource.disconnect();
+                individualGainNode.disconnect();
+            };
+        }
 
         return bufferSource;
     },
@@ -72,9 +94,15 @@ const AudioHandler = {
         this.currentMusicSource = this.playAudio(musicBuffer, { loop: true });
     },
 
-    setVolume: async function (value) {
-        // const gainNode = this.gainNode || (await this.gainNodeIsReadyPromise);
-        // gainNode.gain.value = value;
+    setVolume: function (value) {
         this.gainNode.gain.setTargetAtTime(value, this.audioContext.currentTime, 0.1);
+    },
+
+    playButtonPressRelease(type) {
+        // type "press" or "release"
+        const offsets = this.buttonSfxMap[type];
+        const offset = offsets[Math.floor(Math.random() * offsets.length)]; // select random index from array
+
+        this.playAudio(this.buttonBuffer, { offset, duration: this.buttonSfxMap.duration });
     },
 };
