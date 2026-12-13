@@ -70,3 +70,32 @@ const cubeVertexNormal = [
     [0.0, -1.0, 0.0],
     [0.0, -1.0, 0.0],
 ];
+
+// Equilateral triangle pointing towards +x
+// Tip (8, 0), back corners (-5, +/-7.5)
+// Local XZ plane. Renderer lifts them up to the player's top face.
+const playerArrowPositions = [
+    // tip edge (tip -> back-left)
+    [10.0, 0.0, 0.0],
+    [-6.0, 0.0, -9.230769],
+    [-4.0, 0.0, -5.769231],
+    [10.0, 0.0, 0.0],
+    [-4.0, 0.0, -5.769231],
+    [6.0, 0.0, 0.0],
+
+    // back edge (back-left -> back-right)
+    [-6.0, 0.0, -9.230769],
+    [-6.0, 0.0, 9.230769],
+    [-4.0, 0.0, 5.769231],
+    [-6.0, 0.0, -9.230769],
+    [-4.0, 0.0, 5.769231],
+    [-4.0, 0.0, -5.769231],
+
+    // right edge (back-right -> tip)
+    [-6.0, 0.0, 9.230769],
+    [10.0, 0.0, 0.0],
+    [6.0, 0.0, 0.0],
+    [-6.0, 0.0, 9.230769],
+    [6.0, 0.0, 0.0],
+    [-4.0, 0.0, 5.769231],
+];

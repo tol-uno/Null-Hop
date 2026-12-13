@@ -31,6 +31,11 @@ const CAMERA_EYE_Z_OFFSET = 10;
 const GROUND_VIEW_SAFETY_MARGIN = 2; // world units
 const PLAYER_SIZE = 32;
 
+// arrow on top of player
+// TODO: get color from map style. Or a function that auto-generates appropriate color based on playerColor
+const PLAYER_ARROW_COLOR = [0.8, 0.8, 0.8];
+const PLAYER_ARROW_LIFT = 0.05; // 0.05 world units above player top face to avoid z-fighting
+
 class Renderer {
     #canvas = null;
     #aspectRatio = null;
@@ -63,6 +68,10 @@ class Renderer {
     #normalBuffer = null;
     #cubeElements = null;
 
+    #arrowPositionBuffer = null;
+    #arrowColor = null;
+    #arrowTranslate = [0, 0, 0];
+
     #mapData = null;
 
     #drawCommandProps = {};
@@ -70,6 +79,7 @@ class Renderer {
     #globalScope = null; // This command encapsulates the common state between drawNormal and drawDepth
     #drawInstancedCubesDepth = null;
     #drawInstancedCubes = null;
+    #drawPlayerArrow = null;
 
     constructor(targetCanvas) {
         this.#canvas = targetCanvas;
@@ -110,6 +120,12 @@ class Renderer {
         });
 
         this.#cubeElements = this.#regl.elements(cubeElements);
+
+        this.#arrowPositionBuffer = this.#regl.buffer({
+            data: playerArrowPositions,
+            type: "float32",
+        });
+        this.#arrowColor = PLAYER_ARROW_COLOR;
 
         this.#shadowMap = this.#regl.texture({
             width: this.#SHADOW_RES,
@@ -437,6 +453,110 @@ class Renderer {
                 gl_FragColor = vec4(finalColor, 1.0);
             }
         `,
+        });
+
+        this.#drawPlayerArrow = this.#regl({
+            attributes: {
+                position: {
+                    buffer: this.#arrowPositionBuffer,
+                    size: 3,
+                },
+            },
+
+            uniforms: {
+                // projection, view, lightVector, lightView and lightProjection are
+                // provided by #globalScope
+
+                shadowMap: this.#shadowMap,
+                shadowNormalOffset: this.#regl.prop("shadowNormalOffset"),
+                shadowDepthBias: this.#regl.prop("shadowDepthBias"),
+
+                ambientLight: this.#regl.prop("ambientLight"),
+                directLight: this.#regl.prop("directLight"),
+
+                arrowTranslate: this.#regl.prop("arrowTranslate"),
+                arrowRotation: this.#regl.prop("arrowRotation"),
+                arrowColor: this.#regl.prop("arrowColor"),
+            },
+
+            count: playerArrowPositions.length,
+            primitive: "triangles",
+
+            // Depth test so walls/platforms hide the arrow, but do not write depth:
+            // the arrow is a decal sitting just above the player's top face.
+            depth: { enable: true, func: "lequal", mask: false },
+            cull: { enable: false },
+
+            vert: `
+            precision highp float;
+
+            attribute vec3 position;
+
+            uniform mat4 projection;
+            uniform mat4 view;
+            uniform mat4 lightProjection;
+            uniform mat4 lightView;
+            uniform vec3 arrowTranslate;
+            uniform float arrowRotation;
+            uniform float shadowNormalOffset;
+
+            varying vec4 vLightPos;
+
+            void main() {
+                // Same Y rotation convention as the instanced cube shader
+                float c = cos(arrowRotation);
+                float s = sin(arrowRotation);
+                vec3 rotated = vec3(c * position.x + s * position.z, position.y, -s * position.x + c * position.z);
+
+                vec3 worldPosition = rotated + arrowTranslate;
+                gl_Position = projection * view * vec4(worldPosition, 1.0);
+
+                // The arrow is coplanar with the player's top face, so its normal is
+                // always (0, 1, 0). Use the same normal offset as the cube shader so
+                // the arrow samples the same shadow texel as the top face.
+                vec3 lightSpacePosition = worldPosition + vec3(0.0, 1.0, 0.0) * shadowNormalOffset;
+                vLightPos = lightProjection * lightView * vec4(lightSpacePosition, 1.0);
+            }
+            `,
+
+            frag: `
+            precision highp float;
+
+            uniform sampler2D shadowMap;
+            uniform vec3 lightVector;
+            uniform vec3 ambientLight;
+            uniform vec3 directLight;
+            uniform vec3 arrowColor;
+            uniform float shadowDepthBias;
+
+            varying vec4 vLightPos;
+
+            void main() {
+                // Coplanar with the player's top face
+                vec3 normal = vec3(0.0, 1.0, 0.0);
+
+                // Lighting: Ambient + Diffuse (same as the instanced cube shader)
+                vec3 ambient = ambientLight * arrowColor;
+
+                float cosTheta = dot(normal, -normalize(lightVector));
+                float diffuseStrength = clamp(cosTheta, 0.0, 1.0);
+                vec3 diffuse = directLight * arrowColor * diffuseStrength;
+
+                float bias = shadowDepthBias * (1.0 + 2.0 * (1.0 - diffuseStrength)); // slope-scaled bias
+
+                // Shadow mapping: perspective divide, then NDC (-1..1) --> texture space (0..1)
+                vec3 shadowCoord = vLightPos.xyz / vLightPos.w * 0.5 + 0.5;
+                float closest = texture2D(shadowMap, shadowCoord.xy).r;
+                float lit = (shadowCoord.z - bias > closest) ? 0.0 : 1.0;
+
+                // Outside the light's frustum, assume the arrow is fully lit
+                if (shadowCoord.x < 0.0 || shadowCoord.x > 1.0 || shadowCoord.y < 0.0 || shadowCoord.y > 1.0 || shadowCoord.z > 1.0) {
+                    lit = 1.0;
+                }
+
+                gl_FragColor = vec4(ambient + diffuse * lit, 1.0);
+            }
+            `,
         });
     }
 
@@ -962,6 +1082,13 @@ class Renderer {
         mapDataProps.shadowNormalOffset = this.#shadowNormalOffset;
         mapDataProps.shadowDepthBias = this.#shadowDepthBias;
 
+        this.#arrowTranslate[0] = playerX;
+        this.#arrowTranslate[1] = playerY + PLAYER_SIZE + PLAYER_ARROW_LIFT; // playerY is at base of player
+        this.#arrowTranslate[2] = playerZ;
+        mapDataProps.arrowTranslate = this.#arrowTranslate;
+        mapDataProps.arrowRotation = -playerAngleRad;
+        mapDataProps.arrowColor = this.#arrowColor;
+
         this.#globalScope(mapDataProps, () => {
             // Shadow pass (to shadow map)
             this.#regl.clear({ framebuffer: this.#shadowFrameBufferObject, depth: 1 });
@@ -970,6 +1097,9 @@ class Renderer {
             // Color pass (main scene with shadows)
             this.#regl.clear({ color: mapDataProps.backgroundColor, depth: 1 });
             this.#drawInstancedCubes(mapDataProps);
+
+            // Arrow goes last so it's not covered by the player's top face
+            this.#drawPlayerArrow(mapDataProps);
         });
     }
 
@@ -988,11 +1118,14 @@ class Renderer {
         this.#positionBuffer = null;
         this.#normalBuffer = null;
         this.#cubeElements = null;
+        this.#arrowPositionBuffer = null;
+        this.#arrowColor = null;
 
         // null out commands
         this.#globalScope = null;
         this.#drawInstancedCubesDepth = null;
         this.#drawInstancedCubes = null;
+        this.#drawPlayerArrow = null;
 
         this.#initialized = false;
     }
