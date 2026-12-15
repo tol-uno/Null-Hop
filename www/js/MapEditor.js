@@ -182,7 +182,7 @@ const MapEditor = {
         document.getElementById("webgl-canvas").classList.remove("hidden");
 
         UserInterface.switchToUiGroup(UserInterface.uiGroup_mapEditorInterface);
-        UserInterface.determineButtonColor();
+        UserInterface.determineButtonColor(this.loadedMap.style.backgroundColor);
 
         // Set up screen
         this.screen.x = this.loadedMap.playerStart.x;
@@ -195,7 +195,9 @@ const MapEditor = {
         this.screen.cornerY = this.screen.y - this.screen.height / 2;
 
         renderer.setEditorMode(true); // let renderer know that Map data will be updating frequently (not static)
+        renderer.setOverlayColor(UserInterface.foregroundColor);
         renderer.setMapData(this.loadedMap);
+        renderer.setSelectedPlatforms([]);
 
         this.editorState = 1;
         UserInterface.gamestate = 7; // start updating MapEditor
@@ -492,6 +494,17 @@ const MapEditor = {
         // This should be FIXed. MapEditor should only send specific data about which areas of the map need to be updated
         // MapEditor should already know this info and can save a lot of comparisons that're currently being done by the renderer
         if (renderer && this.loadedMap !== null) {
+            // selectedElements holds platform indices, "playerStart", and checkpoint part arrays.
+            // Only platform indices have a selection outline for now. TODO
+            const selectedPlatforms = [];
+            for (const element of this.selectedElements) {
+                if (typeof element === "number") selectedPlatforms.push(element);
+            }
+            for (const element of this.marqueeSelectedElements) {
+                if (typeof element === "number") selectedPlatforms.push(element);
+            }
+            renderer.setSelectedPlatforms(selectedPlatforms);
+
             renderer.updateMapData(this.loadedMap);
         }
     },

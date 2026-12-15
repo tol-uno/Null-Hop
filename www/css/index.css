@@ -1,9 +1,9 @@
 :root {
     /* UI VARIABLE COLORS */
-    --lightColor_1: #f5f5f5;
-    --lightColor_2: #dedede;
-    --darkColor_1: #454545;
-    --darkColor_2: #363636;
+    --lightColor_1: rgb(245, 245, 245);
+    --lightColor_2: rgb(222, 222, 222);
+    --darkColor_1: rgb(69, 69, 69);
+    --darkColor_2: rgb(54, 54, 54);
 
     --uiForegroundColor: var(--darkColor_1);
     --uiForegroundColor_pressed: var(--darkColor_2);

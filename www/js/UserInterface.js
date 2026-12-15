@@ -34,13 +34,14 @@ const UserInterface = {
     showOverstrafeWarning: false,
 
     orientation: null,
-    darkMode: false,
 
-    // should kill these eventually and only use ones defined in CSS
-    lightColor_1: "#F5F5F5", // lighter
-    lightColor_2: "#E0E0E0", // darker
-    darkColor_1: "#454545",
-    darkColor_2: "#363636",
+    // These get set to match the colors defined in index.css during UserInterface.start()
+    lightColor_1: null,
+    lightColor_2: null,
+    darkColor_1: null,
+    darkColor_2: null,
+
+    foregroundColor: "rgb(69, 69, 69)",
 
     medals: {
         Awakening: {
@@ -152,6 +153,13 @@ const UserInterface = {
                 );
             }
         });
+
+        // sync UserInterface UI colors with those defined in the CSS
+        const styles = getComputedStyle(document.documentElement);
+        this.lightColor_1 = styles.getPropertyValue("--lightColor_1").trim();
+        this.lightColor_2 = styles.getPropertyValue("--lightColor_2").trim();
+        this.darkColor_1 = styles.getPropertyValue("--darkColor_1").trim();
+        this.darkColor_2 = styles.getPropertyValue("--darkColor_2").trim();
 
         // ===========
         //  UI GROUPS
@@ -519,15 +527,18 @@ const UserInterface = {
         };
     },
 
-    determineButtonColor: function (bgColor = [255, 255, 255]) {
-        const luminance = (0.299 * bgColor[0] + 0.587 * bgColor[1] + 0.114 * bgColor[2]) / 255;
-        // luminance = (0.299 * R + 0.587 * G + 0.114 * B)/255
-        // estimates the "brightness" of the color based on human eye perception
+    determineButtonColor: function (bgColor) {
+        // for now, bgColor gets passed as an rgb string and uses Renderer's parseRGB.
+        // In the future it will be passed as a normalized RGB array directly.
+        const rgb = typeof bgColor === "string" ? parseRGB(bgColor) : bgColor;
 
-        this.darkMode = luminance < 0.4 ? true : false; // can KILL once darkMode is not used by any of the old UI system (map editor highlighting etc.)
+        const luminance = 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2];
+        // 0.299 * R + 0.587 * G + 0.114 * B estimates brightness based on human eye perception
 
-        const modeString = this.darkMode ? "dark" : "light";
-        this.updateUiColorMode(modeString);
+        const isBackgroundDark = luminance < 0.4;
+        this.foregroundColor = isBackgroundDark ? this.lightColor_1 : this.darkColor_1;
+
+        this.updateUiColorMode(isBackgroundDark ? "dark" : "light");
     },
 
     updateUiColorMode: function (mode) {

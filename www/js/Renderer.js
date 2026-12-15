@@ -1,13 +1,11 @@
 // requires regl and mat4 functions (lookAt and ortho)
 
 function parseRGB(rgbString) {
-    // FIX should store Map color data in a format so that this function is not needed.
+    // Parses "rgb(120,10,85)" strings to normalized RGB arrays [0.47, 0.04, 0.33]
+    // FIX should store Map color data in normalized RBG arrays so that this function is not needed.
+
     // Extract numbers (supports decimals for alpha too)
     const matches = rgbString.match(/[\d.]+/g);
-
-    if (!matches || matches.length < 3) {
-        console.error("Invalid RGB(A) string");
-    }
 
     // Return only [r, g, b] normalized
     return matches.slice(0, 3).map((num) => parseInt(num, 10) / 255);
@@ -30,6 +28,71 @@ const CAMERA_EYE_HEIGHT = 10;
 const CAMERA_EYE_Z_OFFSET = 10;
 const GROUND_VIEW_SAFETY_MARGIN = 2; // world units
 const PLAYER_SIZE = 32;
+
+// Editor overlay strokes are drawn in framebuffer pixels so they stay uniform
+// regardless of zoom or viewport size.
+const SELECTION_STROKE_PX = 3;
+
+// Growable world-space triangle list backed by a dynamic regl buffer.
+// Overlay geometry is generated on the CPU in screen space then mapped back
+// into world space, so it needs a buffer that can grow as selections change.
+class OverlayMesh {
+    #regl = null;
+    #data = new Float32Array(768);
+    #capacityBytes = 0;
+
+    vertexCount = 0;
+    buffer = null;
+
+    constructor(regl) {
+        this.#regl = regl;
+    }
+
+    begin() {
+        this.vertexCount = 0;
+    }
+
+    push(x, y, z) {
+        const nextCount = this.vertexCount + 1;
+        const needed = nextCount * 3;
+
+        if (needed > this.#data.length) {
+            // Grow generously so a few extra vertices do not reallocate every frame.
+            const size = Math.max(needed, Math.ceil(this.#data.length * 1.5));
+            const grown = new Float32Array(size);
+            grown.set(this.#data);
+            this.#data = grown;
+        }
+
+        const i = this.vertexCount * 3;
+        this.#data[i] = x;
+        this.#data[i + 1] = y;
+        this.#data[i + 2] = z;
+        this.vertexCount = nextCount;
+    }
+
+    upload() {
+        if (this.vertexCount === 0) return;
+
+        const used = this.#data.subarray(0, this.vertexCount * 3);
+
+        if (!this.buffer || used.byteLength > this.#capacityBytes) {
+            if (this.buffer) this.buffer.destroy();
+            this.buffer = this.#regl.buffer({ data: used, usage: "dynamic" });
+            this.#capacityBytes = used.byteLength;
+        } else {
+            this.buffer.subdata(used, 0);
+        }
+    }
+
+    destroy() {
+        if (this.buffer) this.buffer.destroy();
+        this.buffer = null;
+        this.#data = new Float32Array(768);
+        this.#capacityBytes = 0;
+        this.vertexCount = 0;
+    }
+}
 
 // arrow on top of player
 // TODO: get color from map style. Or a function that auto-generates appropriate color based on playerColor
@@ -72,6 +135,15 @@ class Renderer {
     #arrowColor = null;
     #arrowTranslate = [0, 0, 0];
 
+    // Editor selection outline
+    #overlayColor = [0.0, 0.0, 0.0]; // default black fallback color
+    #selectionMesh = null;
+    #selectedPlatforms = [];
+    #selectionRibbonDirty = true; // marks the ribbon data as old/outdated in need of update
+    #lastRibbonZoom = -1; // TODO Add comments about what all these are:
+    #lastRibbonCanvasWidth = -1;
+    #lastRibbonCanvasHeight = -1;
+
     #mapData = null;
 
     #drawCommandProps = {};
@@ -80,6 +152,7 @@ class Renderer {
     #drawInstancedCubesDepth = null;
     #drawInstancedCubes = null;
     #drawPlayerArrow = null;
+    #drawSelectionRibbon = null;
 
     constructor(targetCanvas) {
         this.#canvas = targetCanvas;
@@ -145,6 +218,8 @@ class Renderer {
             }),
             depth: this.#shadowMap,
         });
+
+        this.#selectionMesh = new OverlayMesh(this.#regl);
 
         this.#createCommands(); // add a flag for whether these commands should be built using dynamic attributes (when in Map Editor) vs static attributes (when in normal mode).
         // when not in map editor, MOST of the buffers never change frame to frame except for the player's transforms.
@@ -558,6 +633,53 @@ class Renderer {
             }
             `,
         });
+
+        // Editor selection outline. Geometry is generated on the CPU in screen
+        // space (see #appendSilhouetteRibbon) and drawn on top of the scene.
+        this.#drawSelectionRibbon = this.#regl({
+            attributes: {
+                position: {
+                    buffer: this.#regl.prop("selectionRibbonBuffer"),
+                    size: 3,
+                },
+            },
+
+            uniforms: {
+                overlayColor: this.#regl.prop("overlayColor"),
+
+                // projection and view are provided by #globalScope
+            },
+
+            count: this.#regl.prop("selectionRibbonVertexCount"),
+            primitive: "triangles",
+
+            // Selection outlines are an editor aid, so they always sit on top.
+            depth: { enable: false },
+            cull: { enable: false },
+
+            vert: `
+            precision highp float;
+
+            attribute vec3 position;
+
+            uniform mat4 projection;
+            uniform mat4 view;
+
+            void main() {
+                gl_Position = projection * view * vec4(position, 1.0);
+            }
+            `,
+
+            frag: `
+            precision highp float;
+
+            uniform vec3 overlayColor;
+
+            void main() {
+                gl_FragColor = vec4(overlayColor, 1.0);
+            }
+            `,
+        });
     }
 
     #destroyMapDataResources() {
@@ -919,6 +1041,203 @@ class Renderer {
         // In editor mode instance matrices are flagged as frequently updated, and instance buffers get spare capacity.
         // Takes effect for instance meshes created from now on, so call it before setMapData.
         this.editorMode = enabled;
+        this.#selectionRibbonDirty = true;
+    }
+
+    setOverlayColor(colorRgbString) {
+        // takes in "rgb(24, 244, 10)" strings
+        // sets color used by GPU rendered overlays / UI
+        this.#overlayColor = parseRGB(colorRgbString); // convert rgb string to normalized rgb array
+    }
+
+    setSelectedPlatforms(indices) {
+        // Platform indices to outline in the editor.
+        const next = indices || [];
+
+        if (next.length === this.#selectedPlatforms.length) {
+            let same = true;
+            for (let i = 0; i < next.length; i++) {
+                if (next[i] !== this.#selectedPlatforms[i]) {
+                    same = false;
+                    break;
+                }
+            }
+            if (same) return;
+        }
+
+        this.#selectedPlatforms = next;
+        this.#selectionRibbonDirty = true;
+    }
+
+    #getInstanceCorners(index) {
+        // 8 world-space corners of the instance cube, matching the shader's
+        // model matrix: translate * rotateY(rotation) * scale.
+        const mapData = this.#mapData;
+        const indexTimes3 = index * 3;
+
+        const translateX = mapData.translateData[indexTimes3];
+        const translateY = mapData.translateData[indexTimes3 + 1];
+        const translateZ = mapData.translateData[indexTimes3 + 2];
+
+        const scaleX = mapData.scaleData[indexTimes3];
+        const scaleY = mapData.scaleData[indexTimes3 + 1];
+        const scaleZ = mapData.scaleData[indexTimes3 + 2];
+
+        const rotation = mapData.rotationData[index];
+        const cos = Math.cos(rotation);
+        const sin = Math.sin(rotation);
+
+        const corners = new Float64Array(24);
+        let offset = 0;
+
+        for (let sy = -0.5; sy <= 0.5; sy += 1) {
+            for (let sz = -0.5; sz <= 0.5; sz += 1) {
+                for (let sx = -0.5; sx <= 0.5; sx += 1) {
+                    const localX = sx * scaleX;
+                    const localY = sy * scaleY;
+                    const localZ = sz * scaleZ;
+
+                    // Same rotation as the shader: x' = c*x + s*z, z' = -s*x + c*z
+                    corners[offset++] = translateX + cos * localX + sin * localZ;
+                    corners[offset++] = translateY + localY;
+                    corners[offset++] = translateZ - sin * localX + cos * localZ;
+                }
+            }
+        }
+
+        return corners;
+    }
+
+    #appendSilhouetteRibbon(mesh, hull, strokePx, worldPerPixel) {
+        // Expand a convex screen-space polygon outward and emit a quad strip
+        // around its edge. Using a mitered offset keeps the ring an even width.
+        const count = hull.length;
+        if (count < 3) return;
+
+        // figures out which direction the hull is winding. Called the "shoelace formula"
+        let doubleArea = 0;
+        for (let i = 0; i < count; i++) {
+            const next = (i + 1) % count;
+            doubleArea += hull[i].x * hull[next].y - hull[next].x * hull[i].y;
+        }
+        const winding = doubleArea >= 0 ? 1 : -1;
+
+        // get outward unit normal for each edge.
+        const normalX = new Float64Array(count);
+        const normalY = new Float64Array(count);
+
+        for (let i = 0; i < count; i++) {
+            const next = (i + 1) % count;
+            const edgeX = hull[next].x - hull[i].x;
+            const edgeY = hull[next].y - hull[i].y;
+            const length = Math.hypot(edgeX, edgeY);
+
+            if (length === 0) continue;
+
+            normalX[i] = (winding * edgeY) / length;
+            normalY[i] = (winding * -edgeX) / length;
+        }
+
+        // Offset each corner along the miter direction.
+        const offsetX = new Float64Array(count);
+        const offsetY = new Float64Array(count);
+
+        for (let i = 0; i < count; i++) {
+            const previous = (i - 1 + count) % count;
+
+            let miterX = normalX[previous] + normalX[i];
+            let miterY = normalY[previous] + normalY[i];
+            const miterLength = Math.hypot(miterX, miterY);
+
+            if (miterLength < 1e-6) {
+                // Opposite normals (a spike): fall back to this edge's normal.
+                miterX = normalX[i];
+                miterY = normalY[i];
+            } else {
+                miterX /= miterLength;
+                miterY /= miterLength;
+            }
+
+            // Miter length = stroke / cos(half angle). Clamp spikes at sharp corners.
+            const denominator = Math.max(miterX * normalX[i] + miterY * normalY[i], 0.25);
+            const distance = strokePx / denominator;
+
+            offsetX[i] = hull[i].x + miterX * distance;
+            offsetY[i] = hull[i].y + miterY * distance;
+        }
+
+        // Screen (pixels, y down) -> world ground plane (y = 0).
+        const cameraX = this.#camera.x;
+        const cameraZ = this.#camera.z;
+
+        for (let i = 0; i < count; i++) {
+            const next = (i + 1) % count;
+
+            const innerAX = cameraX + hull[i].x * worldPerPixel;
+            const innerAZ = cameraZ + hull[i].y * worldPerPixel;
+            const innerBX = cameraX + hull[next].x * worldPerPixel;
+            const innerBZ = cameraZ + hull[next].y * worldPerPixel;
+
+            const outerAX = cameraX + offsetX[i] * worldPerPixel;
+            const outerAZ = cameraZ + offsetY[i] * worldPerPixel;
+            const outerBX = cameraX + offsetX[next] * worldPerPixel;
+            const outerBZ = cameraZ + offsetY[next] * worldPerPixel;
+
+            // Two triangles per edge. Culling is disabled by the draw command.
+            mesh.push(innerAX, 0, innerAZ);
+            mesh.push(innerBX, 0, innerBZ);
+            mesh.push(outerBX, 0, outerBZ);
+
+            mesh.push(innerAX, 0, innerAZ);
+            mesh.push(outerBX, 0, outerBZ);
+            mesh.push(outerAX, 0, outerAZ);
+        }
+    }
+
+    #updateSelectionRibbonGeometry() {
+        const mesh = this.#selectionMesh;
+        mesh.begin();
+
+        this.#lastRibbonZoom = this.#camera.zoom;
+        this.#lastRibbonCanvasWidth = this.#canvas.width;
+        this.#lastRibbonCanvasHeight = this.#canvas.height;
+
+        if (this.#selectedPlatforms.length > 0) {
+            const screenScale = Math.max(this.#canvas.width, this.#canvas.height) / this.#camera.zoom;
+            const worldPerPixel = 1 / screenScale;
+
+            const cameraX = this.#camera.x;
+            const cameraZ = this.#camera.z;
+
+            for (const index of this.#selectedPlatforms) {
+                const corners = this.#getInstanceCorners(index);
+                const points = [];
+
+                for (let i = 0; i < corners.length; i += 3) {
+                    points.push({
+                        x: (corners[i] - cameraX) * screenScale,
+                        y: (corners[i + 2] - cameraZ - corners[i + 1]) * screenScale,
+                    });
+                }
+
+                const hull = convexHull(points);
+                this.#appendSilhouetteRibbon(mesh, hull, SELECTION_STROKE_PX, worldPerPixel);
+            }
+        }
+
+        mesh.upload();
+        this.#selectionRibbonDirty = false;
+    }
+
+    #syncSelectionRibbonGeometry() {
+        if (
+            this.#selectionRibbonDirty ||
+            this.#lastRibbonZoom !== this.#camera.zoom ||
+            this.#lastRibbonCanvasWidth !== this.#canvas.width ||
+            this.#lastRibbonCanvasHeight !== this.#canvas.height
+        ) {
+            this.#updateSelectionRibbonGeometry();
+        }
     }
 
     setMapData(mapDataObject) {
@@ -972,6 +1291,10 @@ class Renderer {
         // write all CPU-side arrays of instanced data
         this.#populateCpuInstanceArrays(mapDataObject);
 
+        // Buffers were rebuilt, so selection geometry must be regenerated.
+        this.#selectedPlatforms = [];
+        this.#selectionRibbonDirty = true;
+
         // assign GPU buffers
         this.#mapData.translateBuffer = this.#regl.buffer({ data: this.#mapData.translateData, usage: "dynamic" });
         this.#mapData.scaleBuffer = this.#regl.buffer(this.#mapData.scaleData);
@@ -999,6 +1322,7 @@ class Renderer {
         }
 
         const heightsChanged = this.#updateMapStyle(mapDataObject.style);
+        if (heightsChanged) this.#selectionRibbonDirty = true;
 
         let firstChanged = this.#mapData.platformCount; // starts at the end of the array and moves towards the start as changed items are found
         let lastChanged = -1; // starts at the start of the array and moves towards the end of the array as changed items are found
@@ -1018,6 +1342,16 @@ class Renderer {
         if (lastChanged >= firstChanged) {
             // only update a specific range within the GPU buffers, no need to rewrite them all
             this.#updateInstanceBuffersWithinRange(firstChanged, lastChanged + 1);
+
+            // Rebuild the selection outline only if a selected platform moved or resized.
+            if (!this.#selectionRibbonDirty) {
+                for (const index of this.#selectedPlatforms) {
+                    if (index >= firstChanged && index <= lastChanged) {
+                        this.#selectionRibbonDirty = true;
+                        break;
+                    }
+                }
+            }
         }
     }
 
@@ -1070,6 +1404,10 @@ class Renderer {
 
         this.#updatePlayerInstanceArraysAndBuffers(playerX, playerY, playerZ, playerAngleRad);
 
+        if (this.editorMode) {
+            this.#syncSelectionRibbonGeometry();
+        }
+
         const mapDataProps = this.#drawCommandProps;
         // copy current map state into a REUSABLE object
         Object.assign(mapDataProps, this.#mapData);
@@ -1081,6 +1419,12 @@ class Renderer {
         mapDataProps.view = this.#view;
         mapDataProps.shadowNormalOffset = this.#shadowNormalOffset;
         mapDataProps.shadowDepthBias = this.#shadowDepthBias;
+
+        if (this.editorMode) {
+            mapDataProps.overlayColor = this.#overlayColor;
+            mapDataProps.selectionRibbonBuffer = this.#selectionMesh.buffer;
+            mapDataProps.selectionRibbonVertexCount = this.#selectionMesh.vertexCount;
+        }
 
         this.#arrowTranslate[0] = playerX;
         this.#arrowTranslate[1] = playerY + PLAYER_SIZE + PLAYER_ARROW_LIFT; // playerY is at base of player
@@ -1100,11 +1444,21 @@ class Renderer {
 
             // Arrow goes last so it's not covered by the player's top face
             this.#drawPlayerArrow(mapDataProps);
+
+            // Editor selection outline is an overlay, so it is drawn on top of everything.
+            if (this.editorMode && this.#selectionMesh.vertexCount > 0) {
+                this.#drawSelectionRibbon(mapDataProps);
+            }
         });
     }
 
     destroy() {
         if (!this.#initialized) return;
+
+        if (this.#selectionMesh) {
+            this.#selectionMesh.destroy();
+            this.#selectionMesh = null;
+        }
 
         if (this.#regl) {
             // this releases shaders, buffers, textures, FBOs, internal regl state, event listeners, and anything else owned by regl
@@ -1126,6 +1480,7 @@ class Renderer {
         this.#drawInstancedCubesDepth = null;
         this.#drawInstancedCubes = null;
         this.#drawPlayerArrow = null;
+        this.#drawSelectionRibbon = null;
 
         this.#initialized = false;
     }

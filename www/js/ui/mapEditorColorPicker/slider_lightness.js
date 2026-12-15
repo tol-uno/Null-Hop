@@ -18,12 +18,13 @@ const slider_lightness = new uiElement(
             return;
         }
 
-            const value = UserInterface.getSliderValue(slider_lightness);
-            ColorPicker.l = value;
-            ui_colorPicker.domReference.style.setProperty("--l", `${value}%`);
-            ColorPicker.updateElementColor();
-            if (ColorPicker.editingElement == 1 || ColorPicker.editingElement == 9 || ColorPicker.editingElement == 10) {
-                UserInterface.determineButtonColor();
-            }
+        const value = UserInterface.getSliderValue(slider_lightness);
+        ColorPicker.l = value;
+        ui_colorPicker.domReference.style.setProperty("--l", `${value}%`);
+        ColorPicker.updateElementColor();
+        if (ColorPicker.editingElement == 1 || ColorPicker.editingElement == 9 || ColorPicker.editingElement == 10) {
+            UserInterface.determineButtonColor(MapEditor.loadedMap.style.backgroundColor);
+            renderer.setOverlayColor(UserInterface.foregroundColor);
+        }
     },
 );

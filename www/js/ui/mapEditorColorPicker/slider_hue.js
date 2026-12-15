@@ -17,13 +17,14 @@ const slider_hue = new uiElement(
             UserInterface.setSliderValue(slider_hue, ColorPicker.h);
             return;
         }
-        
+
         const value = UserInterface.getSliderValue(slider_hue);
         ColorPicker.h = value;
         ui_colorPicker.domReference.style.setProperty("--h", `${value}`);
         ColorPicker.updateElementColor();
         if (ColorPicker.editingElement == 1 || ColorPicker.editingElement == 9 || ColorPicker.editingElement == 10) {
-            UserInterface.determineButtonColor();
+            UserInterface.determineButtonColor(MapEditor.loadedMap.style.backgroundColor);
+            renderer.setOverlayColor(UserInterface.foregroundColor);
         }
     },
 );

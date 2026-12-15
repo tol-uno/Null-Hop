@@ -343,6 +343,39 @@ function doPolygonsIntersect(a, b) {
     return true;
 }
 
+function convexHull(points) {
+    // points is an array of { x, y } in screen space
+    // uses "andrew's monotone chain"
+    if (points.length <= 3) return points;
+
+    points.sort((a, b) => (a.x === b.x ? a.y - b.y : a.x - b.x));
+
+    const cross = (o, a, b) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+
+    const lower = [];
+    for (const point of points) {
+        while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], point) <= 0) {
+            lower.pop();
+        }
+        lower.push(point);
+    }
+
+    const upper = [];
+    for (let i = points.length - 1; i >= 0; i--) {
+        const point = points[i];
+        while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], point) <= 0) {
+            upper.pop();
+        }
+        upper.push(point);
+    }
+
+    // The first and last points are shared by both chains.
+    lower.pop();
+    upper.pop();
+
+    return lower.concat(upper);
+}
+
 function generateColorsFromString(string) {
     // takes in a string and returns a deterministic array of 4 HSL colors
     const hash = Math.abs(string.split("").reduce((h, c) => ((h << 5) - h + c.charCodeAt(0)) | 0, 0));

@@ -36,7 +36,7 @@ const GameMap = {
         document.getElementById("webgl-canvas").classList.remove("hidden");
 
         UserInterface.switchToUiGroup(UserInterface.uiGroup_inLevel);
-        UserInterface.determineButtonColor();
+        UserInterface.determineButtonColor(this.style.backgroundColor);
 
         // set record text in timer box
         ui_timerBox.domReference.children[1].textContent = `Record: ${UserInterface.secondsToMinutes(
@@ -51,7 +51,9 @@ const GameMap = {
         }
 
         renderer.setEditorMode(false); // let renderer know that GameMap will stay static so it can optimize for that
+        renderer.setOverlayColor(UserInterface.foregroundColor);
         renderer.setMapData(this);
+        renderer.setSelectedPlatforms([]);
 
         UserInterface.gamestate = 6; // switch to in level
     },
