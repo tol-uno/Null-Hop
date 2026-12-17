@@ -493,6 +493,7 @@ const MapEditor = {
         // Update the map data within the renderer so that it matches with users updates
         // This should be FIXed. MapEditor should only send specific data about which areas of the map need to be updated
         // MapEditor should already know this info and can save a lot of comparisons that're currently being done by the renderer
+        // FIX: renderer.setSelectedPlatforms should only be called when platform selection actually changes
         if (renderer && this.loadedMap !== null) {
             // selectedElements holds platform indices, "playerStart", and checkpoint part arrays.
             // Only platform indices have a selection outline for now. TODO

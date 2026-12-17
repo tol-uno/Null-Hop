@@ -70,8 +70,8 @@ function updateGameArea() {
             Player.y + Player.speedCameraOffset.direction.y,
             Player.speedCameraOffset.zoom,
         );
-        //reference: drawFrame(playerX, playerY, playerZ, playerAngleRad)
-        renderer.drawFrame(Player.x, Player.jumpValue, Player.y, Player.angleRad);
+        //reference: drawFrame(playerX, playerY, playerZ, playerAngleRad, showCheckpointLines)
+        renderer.drawFrame(Player.x, Player.jumpValue, Player.y, Player.angleRad, UserInterface.settings.debugText == 1);
     }
 
     if (UserInterface.gamestate == 7 && MapEditor.editorState !== 5) {
