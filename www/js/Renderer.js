@@ -159,6 +159,8 @@ class Renderer {
     #mapEditorUiMeshDirty = true;
     #selectedCheckpointParts = []; // [{checkpointIndex, part}] part 1 = trigger1, 2 = trigger2, 3 = respawn
 
+    #playerOcclusionWireframeMesh = null; // mesh and buffer that stores player's wireframe (shown as xray when player is behind walls)
+
     #mapData = null;
 
     #drawCommandProps = {};
@@ -237,6 +239,7 @@ class Renderer {
         this.#selectionMesh = new UiMesh(this.#regl);
         this.#checkpointLineMesh = new UiMesh(this.#regl);
         this.#mapEditorUiMesh = new UiMesh(this.#regl);
+        this.#playerOcclusionWireframeMesh = new UiMesh(this.#regl);
 
         this.#createCommands(); // add a flag for whether these commands should be built using dynamic attributes (when in Map Editor) vs static attributes (when in normal mode).
         // when not in map editor, MOST of the buffers never change frame to frame except for the player's transforms.
@@ -652,10 +655,10 @@ class Renderer {
             `,
         });
 
-        // draws geometry in a flat color. Used for platform selection outlines
-        // (depthEnable: false, so they sit on top) and other UI lines that should
-        // be occluded by objects in front of them with (depthEnable: true)
-        // Requires props: buffer, color, vertexCount, depthEnable
+        // draws geometry (UI) in a flat color. Used for:
+        // player xray, checkpoints, platform selection outlines, and all other MapEditor non-DOM UI.
+        // depthEnable prop allows drawn UI to be occluded or be drawn on top of GameMap
+        // Required props: buffer, color, vertexCount, depthEnable, depthFunc
         this.#drawFlatColor = this.#regl({
             attributes: {
                 position: {
@@ -672,8 +675,11 @@ class Renderer {
             count: this.#regl.prop("vertexCount"),
             primitive: "triangles",
 
-            depth: { enable: this.#regl.prop("depthEnable") },
-            cull: { enable: false },
+            depth: {
+                enable: this.#regl.prop("depthEnable"),
+                func: this.#regl.prop("depthFunc"),
+                mask: false,
+            },
 
             vert: `
             precision highp float;
@@ -1393,12 +1399,11 @@ class Renderer {
         mesh.push(x2 - px, y2 - py, z2 - pz);
     }
 
-    #addRespawnWireframeToMesh(mesh, cp, lineWidth) {
+    #addPlayerWireframeToMesh(mesh, x, y, z, angleRad, lineWidth) {
         // uses addLineQuadToMesh
         // Full 3D wireframe of the player's 8 cube corners (plus facing arrow).
-        const angle = (cp.angle * Math.PI) / 180;
-        const cos = Math.cos(angle);
-        const sin = Math.sin(angle);
+        const cos = Math.cos(angleRad);
+        const sin = Math.sin(angleRad);
         const half = PLAYER_SIZE / 2;
 
         const localCorners = [
@@ -1412,9 +1417,9 @@ class Renderer {
             [-half, PLAYER_SIZE, half],
         ];
         const corners = localCorners.map(([lx, ly, lz]) => ({
-            x: cp.x + cos * lx - sin * lz,
-            y: ly + CHECKPOINT_LINE_Y,
-            z: cp.y + sin * lx + cos * lz,
+            x: x + cos * lx - sin * lz,
+            y: y + ly,
+            z: z + sin * lx + cos * lz,
         }));
 
         const edges = [
@@ -1438,20 +1443,28 @@ class Renderer {
         }
 
         // Facing arrow on the wireframe's top face.
-        const arrowY = PLAYER_SIZE + PLAYER_ARROW_LIFT;
         const arrow = [
             { x: 8, z: 0 },
             { x: -5, z: -7.5 },
             { x: -5, z: 7.5 },
         ].map((p) => ({
-            x: cp.x + cos * p.x - sin * p.z,
-            y: arrowY,
-            z: cp.y + sin * p.x + cos * p.z,
+            x: x + cos * p.x - sin * p.z,
+            y: y + PLAYER_SIZE + PLAYER_ARROW_LIFT,
+            z: z + sin * p.x + cos * p.z,
         }));
         for (let i = 0; i < 3; i++) {
             const next = (i + 1) % 3;
             this.#addLineQuadToMesh(mesh, arrow[i].x, arrow[i].y, arrow[i].z, arrow[next].x, arrow[next].y, arrow[next].z, lineWidth);
         }
+    }
+
+    #updatePlayerOcclusionWireframeMesh(playerX, playerY, playerZ, playerAngleRad) {
+        const mesh = this.#playerOcclusionWireframeMesh;
+        mesh.begin();
+
+        this.#addPlayerWireframeToMesh(mesh, playerX, playerY, playerZ, playerAngleRad, CHECKPOINT_RESPAWN_WIREFRAME_WIDTH);
+
+        mesh.upload();
     }
 
     #updateCheckpointLineUiMesh() {
@@ -1504,7 +1517,14 @@ class Renderer {
                     CHECKPOINT_CONNECTOR_WIDTH,
                 );
 
-                this.#addRespawnWireframeToMesh(this.#mapEditorUiMesh, cp, CHECKPOINT_RESPAWN_WIREFRAME_WIDTH);
+                this.#addPlayerWireframeToMesh(
+                    this.#mapEditorUiMesh,
+                    cp.x,
+                    CHECKPOINT_LINE_Y,
+                    cp.y,
+                    (cp.angle * Math.PI) / 180,
+                    CHECKPOINT_RESPAWN_WIREFRAME_WIDTH,
+                );
 
                 this.#addCircleToMesh(
                     this.#mapEditorUiMesh,
@@ -1738,6 +1758,10 @@ class Renderer {
 
         this.#updatePlayerInstanceArraysAndBuffers(playerX, playerY, playerZ, playerAngleRad);
 
+        if (GameMap.wallsToCheck.length > 0 || this.editorMode) {
+            this.#updatePlayerOcclusionWireframeMesh(playerX, playerY, playerZ, playerAngleRad);
+        }
+
         if (this.editorMode) {
             this.#syncSelectionOutlineGeometry();
         }
@@ -1784,31 +1808,45 @@ class Renderer {
             // Arrow goes last so it's not covered by the player's top face
             this.#drawPlayerArrow(mapDataProps);
 
+            // Required props for drawFlatColor:
+            // buffer, color, vertexCount, depthEnable, depthFunc
+            mapDataProps.color = this.#overlayColor;
+
+            // Player xray overlay
+            // if (wallsToTest.length > 0) {
+            if (GameMap.wallsToCheck.length > 0 || this.editorMode) {
+                mapDataProps.buffer = this.#playerOcclusionWireframeMesh.buffer;
+                mapDataProps.vertexCount = this.#playerOcclusionWireframeMesh.vertexCount;
+                mapDataProps.depthEnable = true;
+                mapDataProps.depthFunc = "greater";
+                this.#drawFlatColor(mapDataProps);
+            }
+
             // Checkpoint trigger lines
             // Can be drawn in editor or in normal map when debugText: true
             if (shouldDrawCheckpointLines && this.#checkpointLineMesh.vertexCount > 0) {
-                mapDataProps.color = this.#overlayColor;
                 mapDataProps.buffer = this.#checkpointLineMesh.buffer;
                 mapDataProps.vertexCount = this.#checkpointLineMesh.vertexCount;
                 mapDataProps.depthEnable = true;
+                mapDataProps.depthFunc = "less";
                 this.#drawFlatColor(mapDataProps);
             }
 
             // Editor-only checkpoint visuals: control points, connector lines, respawn markers, selection circles.
             if (shouldDrawCheckpointEditor && this.#mapEditorUiMesh.vertexCount > 0) {
-                mapDataProps.color = this.#overlayColor;
                 mapDataProps.buffer = this.#mapEditorUiMesh.buffer;
                 mapDataProps.vertexCount = this.#mapEditorUiMesh.vertexCount;
                 mapDataProps.depthEnable = true;
+                mapDataProps.depthFunc = "less";
                 this.#drawFlatColor(mapDataProps);
             }
 
             // Editor selection outline is an overlay, so it is drawn on top of everything.
             if (this.editorMode && this.#selectionMesh.vertexCount > 0) {
-                mapDataProps.color = this.#overlayColor;
                 mapDataProps.buffer = this.#selectionMesh.buffer;
                 mapDataProps.vertexCount = this.#selectionMesh.vertexCount;
                 mapDataProps.depthEnable = false;
+                mapDataProps.depthFunc = "less";
                 this.#drawFlatColor(mapDataProps);
             }
         });
@@ -1830,6 +1868,11 @@ class Renderer {
         if (this.#mapEditorUiMesh) {
             this.#mapEditorUiMesh.destroy();
             this.#mapEditorUiMesh = null;
+        }
+
+        if (this.#playerOcclusionWireframeMesh) {
+            this.#playerOcclusionWireframeMesh.destroy();
+            this.#playerOcclusionWireframeMesh = null;
         }
 
         if (this.#regl) {
