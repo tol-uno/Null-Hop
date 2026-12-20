@@ -56,7 +56,7 @@ const btn_translate = new uiElement(
                 }
 
                 if (checkpoint[1] == 3) {
-                    item.offSet = 32;
+                    item.offSet = 32 / MapEditor.zoom;
                 }
             } else {
                 // selected platform

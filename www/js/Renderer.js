@@ -28,17 +28,27 @@ const CAMERA_EYE_HEIGHT = 10;
 const CAMERA_EYE_Z_OFFSET = 10;
 const GROUND_VIEW_SAFETY_MARGIN = 2; // world units
 const PLAYER_SIZE = 32;
+// arrow on top of player
+// TODO: get color from map style. Or a function that auto-generates appropriate color based on playerColor
+const PLAYER_ARROW_COLOR = [0.8, 0.8, 0.8];
+const PLAYER_ARROW_LIFT = 0.05; // 0.05 world units above player top face to avoid z-fighting
 
 // Editor overlay strokes are drawn in framebuffer pixels so they stay uniform
 // regardless of zoom or viewport size.
-const SELECTION_STROKE_PX = 3;
-const CHECKPOINT_LINE_WIDTH = 4; // world units
-const CHECKPOINT_LINE_Y = 0.1; // slightly above top of platforms (y = 0)
+const PLATFORM_SELECTION_LINE_THICKNESS_PX = 3; // thickness of outline around selected platforms in screen pixel units. (stays same width on screen no matter zoom)
+const PLAYERSTART_SELECTION_LINE_THICKNESS = 4; // thickness of circle around playerStart/respawn wireframes when theyre selected
+const CHECKPOINT_SELECTION_LINE_THICKNESS = 8; // thickness of circle drawn around checkpoint control points when theyre selected
+const CHECKPOINT_LINE_WIDTH = 4; // thickness of checkpoint trigger lines
+const CHECKPOINT_LINE_Y = 0.05; // lift UI slightly above top of platforms (y = 0)
+const CHECKPOINT_CONNECTOR_WIDTH = 1; // lines drawn between checkpoint control points and playerRespawn
+const CHECKPOINT_CONTROL_RADIUS = 20;
+const CHECKPOINT_CONTROL_SEGMENTS = 24; // resolution of the circle mesh
+const CHECKPOINT_RESPAWN_WIREFRAME_WIDTH = 2;
 
 // Growable world-space triangle list backed by a dynamic regl buffer.
 // Overlay geometry is generated on the CPU in screen space then mapped back
 // into world space, so it needs a buffer that can grow as selections change.
-class OverlayMesh {
+class UiMesh {
     #regl = null;
     #data = new Float32Array(768);
     #capacityBytes = 0;
@@ -96,11 +106,6 @@ class OverlayMesh {
     }
 }
 
-// arrow on top of player
-// TODO: get color from map style. Or a function that auto-generates appropriate color based on playerColor
-const PLAYER_ARROW_COLOR = [0.8, 0.8, 0.8];
-const PLAYER_ARROW_LIFT = 0.05; // 0.05 world units above player top face to avoid z-fighting
-
 class Renderer {
     #canvas = null;
     #aspectRatio = null;
@@ -141,15 +146,18 @@ class Renderer {
     #overlayColor = [0.0, 0.0, 0.0]; // default black fallback color
     #selectionMesh = null;
     #selectedPlatforms = [];
-    #selectionRibbonDirty = true; // marks the ribbon data as old/outdated in need of update
-    #lastRibbonZoom = -1; // TODO Add comments about what all these are:
-    #lastRibbonCanvasWidth = -1;
-    #lastRibbonCanvasHeight = -1;
+    #selectionOutlineDirty = true; // marks the outline data as old/outdated in need of update
+    #lastOutlineZoom = -1; // these lastOutline vars are used to track if zoom or canvas has changed
+    #lastOutlineCanvasWidth = -1; // when a change is detected the platformOutline geometry needs to be updated
+    #lastOutlineCanvasHeight = -1; // these can everntually be KILLed because MapEditor will report its own dirty data
 
-    // Checkpoint lines
+    // Checkpoint MapEditor (or debug mode) visuals
     #checkpointLineMesh = null; // contains quads for all checkpoint lines
     #checkpointLineDirty = true;
-    #checkpointLineData = []; // snapshot of checkpoint coords for change detection
+    #checkpointData = []; // snapshot of checkpoint coords for change detection KILL Eventually
+    #mapEditorUiMesh = null; // occluded checkpoint: control points, respawn wireframe, connector lines, selection rings.
+    #mapEditorUiMeshDirty = true;
+    #selectedCheckpointParts = []; // [{checkpointIndex, part}] part 1 = trigger1, 2 = trigger2, 3 = respawn
 
     #mapData = null;
 
@@ -159,8 +167,7 @@ class Renderer {
     #drawInstancedCubesDepth = null;
     #drawInstancedCubes = null;
     #drawPlayerArrow = null;
-    #drawSelectionRibbon = null;
-    #drawDebugLine = null;
+    #drawFlatColor = null;
 
     constructor(targetCanvas) {
         this.#canvas = targetCanvas;
@@ -227,8 +234,9 @@ class Renderer {
             depth: this.#shadowMap,
         });
 
-        this.#selectionMesh = new OverlayMesh(this.#regl);
-        this.#checkpointLineMesh = new OverlayMesh(this.#regl);
+        this.#selectionMesh = new UiMesh(this.#regl);
+        this.#checkpointLineMesh = new UiMesh(this.#regl);
+        this.#mapEditorUiMesh = new UiMesh(this.#regl);
 
         this.#createCommands(); // add a flag for whether these commands should be built using dynamic attributes (when in Map Editor) vs static attributes (when in normal mode).
         // when not in map editor, MOST of the buffers never change frame to frame except for the player's transforms.
@@ -539,6 +547,7 @@ class Renderer {
         `,
         });
 
+        // drawPlayerArrow can't be replaced by drawFlatColor because player arrow needs to be shaded
         this.#drawPlayerArrow = this.#regl({
             attributes: {
                 position: {
@@ -643,27 +652,27 @@ class Renderer {
             `,
         });
 
-        // Editor selection outline. Geometry is generated on the CPU in screen
-        // space (see #appendSilhouetteRibbon) and drawn on top of the scene.
-        this.#drawSelectionRibbon = this.#regl({
+        // draws geometry in a flat color. Used for platform selection outlines
+        // (depthEnable: false, so they sit on top) and other UI lines that should
+        // be occluded by objects in front of them with (depthEnable: true)
+        // Requires props: buffer, color, vertexCount, depthEnable
+        this.#drawFlatColor = this.#regl({
             attributes: {
                 position: {
-                    buffer: this.#regl.prop("selectionRibbonBuffer"),
+                    buffer: this.#regl.prop("buffer"),
                     size: 3,
                 },
             },
 
             uniforms: {
-                overlayColor: this.#regl.prop("overlayColor"),
-
+                color: this.#regl.prop("color"),
                 // projection and view are provided by #globalScope
             },
 
-            count: this.#regl.prop("selectionRibbonVertexCount"),
+            count: this.#regl.prop("vertexCount"),
             primitive: "triangles",
 
-            // Selection outlines are an editor aid, so they always sit on top.
-            depth: { enable: false },
+            depth: { enable: this.#regl.prop("depthEnable") },
             cull: { enable: false },
 
             vert: `
@@ -682,51 +691,10 @@ class Renderer {
             frag: `
             precision highp float;
 
-            uniform vec3 overlayColor;
+            uniform vec3 color;
 
             void main() {
-                gl_FragColor = vec4(overlayColor, 1.0);
-            }
-            `,
-        });
-
-        // renders line in physical space (occluded by objects its behind)
-        this.#drawDebugLine = this.#regl({
-            attributes: {
-                position: {
-                    buffer: this.#regl.prop("lineBuffer"),
-                    size: 3,
-                },
-            },
-
-            uniforms: {
-                lineColor: this.#regl.prop("lineColor"),
-            },
-
-            count: this.#regl.prop("lineVertexCount"),
-            primitive: "triangles",
-            cull: { enable: false },
-
-            vert: `
-            precision highp float;
-
-            attribute vec3 position;
-
-            uniform mat4 projection;
-            uniform mat4 view;
-
-            void main() {
-                gl_Position = projection * view * vec4(position, 1.0);
-            }
-            `,
-
-            frag: `
-            precision highp float;
-
-            uniform vec3 lineColor;
-
-            void main() {
-                gl_FragColor = vec4(lineColor, 1.0);
+                gl_FragColor = vec4(color, 1.0);
             }
             `,
         });
@@ -1089,9 +1057,10 @@ class Renderer {
 
     setEditorMode(enabled) {
         // In editor mode instance matrices are flagged as frequently updated, and instance buffers get spare capacity.
-        // Takes effect for instance meshes created from now on, so call it before setMapData.
+        // Takes effect for instance meshes created from now on, so call it before setMapData. TRUE? KILL?
         this.editorMode = enabled;
-        this.#selectionRibbonDirty = true;
+        this.#selectionOutlineDirty = true;
+        this.#mapEditorUiMeshDirty = true;
     }
 
     setOverlayColor(colorRgbString) {
@@ -1116,7 +1085,30 @@ class Renderer {
         }
 
         this.#selectedPlatforms = next;
-        this.#selectionRibbonDirty = true;
+        this.#selectionOutlineDirty = true;
+    }
+
+    setSelectedCheckpointParts(parts) {
+        // Determines if the current renderer checkpoint data is dirty based on new data passed by map editor.
+        // This will be KILLED in the future once MapEditor directly reports dirty data
+        // Selected checkpoint handles: { checkpointIndex, part } where part is 1=trigger1, 2=trigger2, 3=respawn.
+        const next = parts || [];
+
+        if (next.length === this.#selectedCheckpointParts.length) {
+            let same = true;
+            for (let i = 0; i < next.length; i++) {
+                const a = this.#selectedCheckpointParts[i];
+                const b = next[i];
+                if (a.checkpointIndex !== b.checkpointIndex || a.part !== b.part) {
+                    same = false;
+                    break;
+                }
+            }
+            if (same) return;
+        }
+
+        this.#selectedCheckpointParts = next;
+        this.#mapEditorUiMeshDirty = true;
     }
 
     #getInstanceCorners(index) {
@@ -1158,7 +1150,7 @@ class Renderer {
         return corners;
     }
 
-    #appendSilhouetteRibbon(mesh, hull, strokePx, worldPerPixel) {
+    #addPlatformSelectionOutlineToMesh(mesh, hull, strokePx, worldPerPixel) {
         // Expand a convex screen-space polygon outward and emit a quad strip
         // around its edge. Using a mitered offset keeps the ring an even width.
         const count = hull.length;
@@ -1244,13 +1236,13 @@ class Renderer {
         }
     }
 
-    #updateSelectionRibbonGeometry() {
+    #updateSelectionOutlineGeometry() {
         const mesh = this.#selectionMesh;
         mesh.begin();
 
-        this.#lastRibbonZoom = this.#camera.zoom;
-        this.#lastRibbonCanvasWidth = this.#canvas.width;
-        this.#lastRibbonCanvasHeight = this.#canvas.height;
+        this.#lastOutlineZoom = this.#camera.zoom;
+        this.#lastOutlineCanvasWidth = this.#canvas.width;
+        this.#lastOutlineCanvasHeight = this.#canvas.height;
 
         if (this.#selectedPlatforms.length > 0) {
             const screenScale = Math.max(this.#canvas.width, this.#canvas.height) / this.#camera.zoom;
@@ -1271,22 +1263,22 @@ class Renderer {
                 }
 
                 const hull = convexHull(points);
-                this.#appendSilhouetteRibbon(mesh, hull, SELECTION_STROKE_PX, worldPerPixel);
+                this.#addPlatformSelectionOutlineToMesh(mesh, hull, PLATFORM_SELECTION_LINE_THICKNESS_PX, worldPerPixel);
             }
         }
 
         mesh.upload();
-        this.#selectionRibbonDirty = false;
+        this.#selectionOutlineDirty = false;
     }
 
-    #syncSelectionRibbonGeometry() {
+    #syncSelectionOutlineGeometry() {
         if (
-            this.#selectionRibbonDirty ||
-            this.#lastRibbonZoom !== this.#camera.zoom ||
-            this.#lastRibbonCanvasWidth !== this.#canvas.width ||
-            this.#lastRibbonCanvasHeight !== this.#canvas.height
+            this.#selectionOutlineDirty ||
+            this.#lastOutlineZoom !== this.#camera.zoom ||
+            this.#lastOutlineCanvasWidth !== this.#canvas.width ||
+            this.#lastOutlineCanvasHeight !== this.#canvas.height
         ) {
-            this.#updateSelectionRibbonGeometry();
+            this.#updateSelectionOutlineGeometry();
         }
     }
 
@@ -1295,13 +1287,21 @@ class Renderer {
     // MapEditor reporting its own dirty data. FIX
     #syncCheckpointLines(checkpoints) {
         const next = checkpoints || [];
-        let changed = next.length !== this.#checkpointLineData.length;
+        let changed = next.length !== this.#checkpointData.length;
 
         if (!changed) {
             for (let i = 0; i < next.length; i++) {
-                const a = this.#checkpointLineData[i];
+                const a = this.#checkpointData[i];
                 const b = next[i];
-                if (a.triggerX1 !== b.triggerX1 || a.triggerY1 !== b.triggerY1 || a.triggerX2 !== b.triggerX2 || a.triggerY2 !== b.triggerY2) {
+                if (
+                    a.triggerX1 !== b.triggerX1 ||
+                    a.triggerY1 !== b.triggerY1 ||
+                    a.triggerX2 !== b.triggerX2 ||
+                    a.triggerY2 !== b.triggerY2 ||
+                    a.x !== b.x ||
+                    a.y !== b.y ||
+                    a.angle !== b.angle
+                ) {
                     changed = true;
                     break;
                 }
@@ -1310,55 +1310,262 @@ class Renderer {
 
         if (!changed) return;
 
-        this.#checkpointLineData = next.map((cp) => ({
+        this.#checkpointData = next.map((cp) => ({
             triggerX1: cp.triggerX1,
             triggerY1: cp.triggerY1,
             triggerX2: cp.triggerX2,
             triggerY2: cp.triggerY2,
+            x: cp.x,
+            y: cp.y,
+            angle: cp.angle,
         }));
         this.#checkpointLineDirty = true;
+        this.#mapEditorUiMeshDirty = true;
     }
 
-    // Adds a new quad (line) to the whichever mesh is passed
-    #appendLineQuad(mesh, x1, z1, x2, z2, y, lineWidth) {
-        // Flat quad on the XZ plane (constant world Y).
+    #addCircleToMesh(mesh, x, y, z, radius, segments) {
+        for (let i = 0; i < segments; i++) {
+            const a0 = (i / segments) * Math.PI * 2;
+            const a1 = ((i + 1) / segments) * Math.PI * 2;
+            mesh.push(x, y, z);
+            mesh.push(x + Math.cos(a0) * radius, y, z + Math.sin(a0) * radius);
+            mesh.push(x + Math.cos(a1) * radius, y, z + Math.sin(a1) * radius);
+        }
+    }
+
+    #addSelectionRingToMesh(mesh, x, y, z, innerRadius, outerRadius, segments) {
+        for (let i = 0; i < segments; i++) {
+            const a0 = (i / segments) * Math.PI * 2;
+            const a1 = ((i + 1) / segments) * Math.PI * 2;
+            const c0 = Math.cos(a0);
+            const s0 = Math.sin(a0);
+            const c1 = Math.cos(a1);
+            const s1 = Math.sin(a1);
+
+            const ix0 = x + c0 * innerRadius;
+            const iz0 = z + s0 * innerRadius;
+            const ox0 = x + c0 * outerRadius;
+            const oz0 = z + s0 * outerRadius;
+            const ix1 = x + c1 * innerRadius;
+            const iz1 = z + s1 * innerRadius;
+            const ox1 = x + c1 * outerRadius;
+            const oz1 = z + s1 * outerRadius;
+
+            mesh.push(ix0, y, iz0);
+            mesh.push(ox0, y, oz0);
+            mesh.push(ox1, y, oz1);
+
+            mesh.push(ix0, y, iz0);
+            mesh.push(ox1, y, oz1);
+            mesh.push(ix1, y, iz1);
+        }
+    }
+
+    #addLineQuadToMesh(mesh, x1, y1, z1, x2, y2, z2, lineWidth) {
+        // Thin quad between two points to represents a line. Horizontal and diagonal lines
+        // are widened within the XZ plane. Vertical lines are widened along X plane.
         const distanceX = x2 - x1;
+        const distanceY = y2 - y1;
         const distanceZ = z2 - z1;
-        const length = Math.hypot(distanceX, distanceZ);
-        if (length === 0) return;
+        if (Math.hypot(distanceX, distanceY, distanceZ) === 0) return;
 
-        // Perpendicular in XZ, scaled to half line width.
-        const px = (-distanceZ / length) * (lineWidth / 2);
-        const pz = (distanceX / length) * (lineWidth / 2);
+        const half = lineWidth * 0.5;
+        const horizontalLength = Math.hypot(distanceX, distanceZ);
 
-        const ax = x1 - px;
-        const az = z1 - pz;
-        const bx = x1 + px;
-        const bz = z1 + pz;
-        const cx = x2 + px;
-        const cz = z2 + pz;
-        const dx = x2 - px;
-        const dz = z2 - pz;
+        let px,
+            py = 0,
+            pz = 0;
+        if (horizontalLength < 0.001) {
+            // Vertical line. The sign follows distanceY to keep the original winding.
+            px = distanceY < 0 ? -half : half;
+        } else {
+            // Perpendicular to the line within the XZ plane.
+            px = (-distanceZ / horizontalLength) * half;
+            pz = (distanceX / horizontalLength) * half;
+        }
 
-        mesh.push(ax, y, az);
-        mesh.push(bx, y, bz);
-        mesh.push(cx, y, cz);
+        mesh.push(x1 - px, y1 - py, z1 - pz);
+        mesh.push(x1 + px, y1 + py, z1 + pz);
+        mesh.push(x2 + px, y2 + py, z2 + pz);
 
-        mesh.push(ax, y, az);
-        mesh.push(cx, y, cz);
-        mesh.push(dx, y, dz);
+        mesh.push(x1 - px, y1 - py, z1 - pz);
+        mesh.push(x2 + px, y2 + py, z2 + pz);
+        mesh.push(x2 - px, y2 - py, z2 - pz);
     }
 
-    #updateCheckpointLineGeometry() {
+    #addRespawnWireframeToMesh(mesh, cp, lineWidth) {
+        // uses addLineQuadToMesh
+        // Full 3D wireframe of the player's 8 cube corners (plus facing arrow).
+        const angle = (cp.angle * Math.PI) / 180;
+        const cos = Math.cos(angle);
+        const sin = Math.sin(angle);
+        const half = PLAYER_SIZE / 2;
+
+        const localCorners = [
+            [-half, 0, -half],
+            [half, 0, -half],
+            [half, 0, half],
+            [-half, 0, half],
+            [-half, PLAYER_SIZE, -half],
+            [half, PLAYER_SIZE, -half],
+            [half, PLAYER_SIZE, half],
+            [-half, PLAYER_SIZE, half],
+        ];
+        const corners = localCorners.map(([lx, ly, lz]) => ({
+            x: cp.x + cos * lx - sin * lz,
+            y: ly + CHECKPOINT_LINE_Y,
+            z: cp.y + sin * lx + cos * lz,
+        }));
+
+        const edges = [
+            [0, 1],
+            [1, 2],
+            [2, 3],
+            [3, 0],
+            [4, 5],
+            [5, 6],
+            [6, 7],
+            [7, 4],
+            [0, 4],
+            [1, 5],
+            [2, 6],
+            [3, 7],
+        ];
+        for (const [a, b] of edges) {
+            const start = corners[a];
+            const end = corners[b];
+            this.#addLineQuadToMesh(mesh, start.x, start.y, start.z, end.x, end.y, end.z, lineWidth);
+        }
+
+        // Facing arrow on the wireframe's top face.
+        const arrowY = PLAYER_SIZE + PLAYER_ARROW_LIFT;
+        const arrow = [
+            { x: 8, z: 0 },
+            { x: -5, z: -7.5 },
+            { x: -5, z: 7.5 },
+        ].map((p) => ({
+            x: cp.x + cos * p.x - sin * p.z,
+            y: arrowY,
+            z: cp.y + sin * p.x + cos * p.z,
+        }));
+        for (let i = 0; i < 3; i++) {
+            const next = (i + 1) % 3;
+            this.#addLineQuadToMesh(mesh, arrow[i].x, arrow[i].y, arrow[i].z, arrow[next].x, arrow[next].y, arrow[next].z, lineWidth);
+        }
+    }
+
+    #updateCheckpointLineUiMesh() {
         const mesh = this.#checkpointLineMesh;
         mesh.begin(); // sets vertexCount to 0 which makes pushes() overwrite data starting at 0
 
-        for (const cp of this.#checkpointLineData) {
-            this.#appendLineQuad(mesh, cp.triggerX1, cp.triggerY1, cp.triggerX2, cp.triggerY2, CHECKPOINT_LINE_Y, CHECKPOINT_LINE_WIDTH);
+        for (const cp of this.#checkpointData) {
+            this.#addLineQuadToMesh(
+                mesh,
+                cp.triggerX1,
+                CHECKPOINT_LINE_Y,
+                cp.triggerY1,
+                cp.triggerX2,
+                CHECKPOINT_LINE_Y,
+                cp.triggerY2,
+                CHECKPOINT_LINE_WIDTH,
+            );
         }
 
         mesh.upload();
         this.#checkpointLineDirty = false;
+    }
+
+    #updateMapEditorUiMesh() {
+        this.#mapEditorUiMesh.begin();
+
+        if (this.#checkpointData.length > 0) {
+            for (let i = 0; i < this.#checkpointData.length; i++) {
+                const cp = this.#checkpointData[i];
+
+                // connector lines, respawn marker, control points
+                this.#addLineQuadToMesh(
+                    this.#mapEditorUiMesh,
+                    cp.triggerX1,
+                    CHECKPOINT_LINE_Y,
+                    cp.triggerY1,
+                    cp.x,
+                    CHECKPOINT_LINE_Y,
+                    cp.y,
+                    CHECKPOINT_CONNECTOR_WIDTH,
+                );
+                this.#addLineQuadToMesh(
+                    this.#mapEditorUiMesh,
+                    cp.triggerX2,
+                    CHECKPOINT_LINE_Y,
+                    cp.triggerY2,
+                    cp.x,
+                    CHECKPOINT_LINE_Y,
+                    cp.y,
+                    CHECKPOINT_CONNECTOR_WIDTH,
+                );
+
+                this.#addRespawnWireframeToMesh(this.#mapEditorUiMesh, cp, CHECKPOINT_RESPAWN_WIREFRAME_WIDTH);
+
+                this.#addCircleToMesh(
+                    this.#mapEditorUiMesh,
+                    cp.triggerX1,
+                    CHECKPOINT_LINE_Y,
+                    cp.triggerY1,
+                    CHECKPOINT_CONTROL_RADIUS,
+                    CHECKPOINT_CONTROL_SEGMENTS,
+                );
+                this.#addCircleToMesh(
+                    this.#mapEditorUiMesh,
+                    cp.triggerX2,
+                    CHECKPOINT_LINE_Y,
+                    cp.triggerY2,
+                    CHECKPOINT_CONTROL_RADIUS,
+                    CHECKPOINT_CONTROL_SEGMENTS,
+                );
+            }
+
+            // selection feedback rings
+            for (const selected of this.#selectedCheckpointParts) {
+                const cp = this.#checkpointData[selected.checkpointIndex];
+                if (!cp) continue;
+                if (selected.part === 1) {
+                    // addSelectionRingToMesh(mesh, x, y, z, innerRadius, outerRadius, segments)
+                    this.#addSelectionRingToMesh(
+                        this.#mapEditorUiMesh,
+                        cp.triggerX1,
+                        CHECKPOINT_LINE_Y,
+                        cp.triggerY1,
+                        CHECKPOINT_CONTROL_RADIUS * 1.75,
+                        CHECKPOINT_CONTROL_RADIUS * 1.75 + CHECKPOINT_SELECTION_LINE_THICKNESS,
+                        CHECKPOINT_CONTROL_SEGMENTS,
+                    );
+                } else if (selected.part === 2) {
+                    this.#addSelectionRingToMesh(
+                        this.#mapEditorUiMesh,
+                        cp.triggerX2,
+                        CHECKPOINT_LINE_Y,
+                        cp.triggerY2,
+                        CHECKPOINT_CONTROL_RADIUS * 1.75,
+                        CHECKPOINT_CONTROL_RADIUS * 1.75 + CHECKPOINT_SELECTION_LINE_THICKNESS,
+                        CHECKPOINT_CONTROL_SEGMENTS,
+                    );
+                } else if (selected.part === 3) {
+                    // respawn wireframe selected (draw ring around base)
+                    this.#addSelectionRingToMesh(
+                        this.#mapEditorUiMesh,
+                        cp.x,
+                        CHECKPOINT_LINE_Y,
+                        cp.y,
+                        (PLAYER_SIZE / 2) * 2,
+                        (PLAYER_SIZE / 2) * 2 + PLAYERSTART_SELECTION_LINE_THICKNESS,
+                        24,
+                    );
+                }
+            }
+        }
+
+        this.#mapEditorUiMesh.upload();
+        this.#mapEditorUiMeshDirty = false;
     }
 
     setMapData(mapDataObject) {
@@ -1414,7 +1621,9 @@ class Renderer {
 
         // Buffers were rebuilt, so selection geometry must be regenerated.
         this.#selectedPlatforms = [];
-        this.#selectionRibbonDirty = true;
+        this.#selectionOutlineDirty = true;
+        this.#selectedCheckpointParts = [];
+        this.#mapEditorUiMeshDirty = true;
 
         this.#syncCheckpointLines(mapDataObject.checkpoints);
 
@@ -1445,7 +1654,7 @@ class Renderer {
         }
 
         const heightsChanged = this.#updateMapStyle(mapDataObject.style);
-        if (heightsChanged) this.#selectionRibbonDirty = true;
+        if (heightsChanged) this.#selectionOutlineDirty = true;
 
         this.#syncCheckpointLines(mapDataObject.checkpoints);
 
@@ -1469,10 +1678,10 @@ class Renderer {
             this.#updateInstanceBuffersWithinRange(firstChanged, lastChanged + 1);
 
             // Rebuild the selection outline only if a selected platform moved or resized.
-            if (!this.#selectionRibbonDirty) {
+            if (!this.#selectionOutlineDirty) {
                 for (const index of this.#selectedPlatforms) {
                     if (index >= firstChanged && index <= lastChanged) {
-                        this.#selectionRibbonDirty = true;
+                        this.#selectionOutlineDirty = true;
                         break;
                     }
                 }
@@ -1530,13 +1739,18 @@ class Renderer {
         this.#updatePlayerInstanceArraysAndBuffers(playerX, playerY, playerZ, playerAngleRad);
 
         if (this.editorMode) {
-            this.#syncSelectionRibbonGeometry();
+            this.#syncSelectionOutlineGeometry();
         }
 
-        const shouldDrawCheckpointLines = (this.editorMode || showCheckpointLines) && this.#checkpointLineData.length > 0;
+        const shouldDrawCheckpointLines = (this.editorMode || showCheckpointLines) && this.#checkpointData.length > 0;
 
         if (shouldDrawCheckpointLines && this.#checkpointLineDirty) {
-            this.#updateCheckpointLineGeometry();
+            this.#updateCheckpointLineUiMesh();
+        }
+
+        const shouldDrawCheckpointEditor = this.editorMode && this.#checkpointData.length > 0;
+        if (shouldDrawCheckpointEditor && this.#mapEditorUiMeshDirty) {
+            this.#updateMapEditorUiMesh();
         }
 
         const mapDataProps = this.#drawCommandProps;
@@ -1550,18 +1764,6 @@ class Renderer {
         mapDataProps.view = this.#view;
         mapDataProps.shadowNormalOffset = this.#shadowNormalOffset;
         mapDataProps.shadowDepthBias = this.#shadowDepthBias;
-
-        if (this.editorMode) {
-            mapDataProps.overlayColor = this.#overlayColor;
-            mapDataProps.selectionRibbonBuffer = this.#selectionMesh.buffer;
-            mapDataProps.selectionRibbonVertexCount = this.#selectionMesh.vertexCount;
-        }
-
-        if (shouldDrawCheckpointLines) {
-            mapDataProps.lineColor = this.#overlayColor;
-            mapDataProps.lineBuffer = this.#checkpointLineMesh.buffer;
-            mapDataProps.lineVertexCount = this.#checkpointLineMesh.vertexCount;
-        }
 
         this.#arrowTranslate[0] = playerX;
         this.#arrowTranslate[1] = playerY + PLAYER_SIZE + PLAYER_ARROW_LIFT; // playerY is at base of player
@@ -1582,13 +1784,32 @@ class Renderer {
             // Arrow goes last so it's not covered by the player's top face
             this.#drawPlayerArrow(mapDataProps);
 
+            // Checkpoint trigger lines
+            // Can be drawn in editor or in normal map when debugText: true
             if (shouldDrawCheckpointLines && this.#checkpointLineMesh.vertexCount > 0) {
-                this.#drawDebugLine(mapDataProps);
+                mapDataProps.color = this.#overlayColor;
+                mapDataProps.buffer = this.#checkpointLineMesh.buffer;
+                mapDataProps.vertexCount = this.#checkpointLineMesh.vertexCount;
+                mapDataProps.depthEnable = true;
+                this.#drawFlatColor(mapDataProps);
+            }
+
+            // Editor-only checkpoint visuals: control points, connector lines, respawn markers, selection circles.
+            if (shouldDrawCheckpointEditor && this.#mapEditorUiMesh.vertexCount > 0) {
+                mapDataProps.color = this.#overlayColor;
+                mapDataProps.buffer = this.#mapEditorUiMesh.buffer;
+                mapDataProps.vertexCount = this.#mapEditorUiMesh.vertexCount;
+                mapDataProps.depthEnable = true;
+                this.#drawFlatColor(mapDataProps);
             }
 
             // Editor selection outline is an overlay, so it is drawn on top of everything.
             if (this.editorMode && this.#selectionMesh.vertexCount > 0) {
-                this.#drawSelectionRibbon(mapDataProps);
+                mapDataProps.color = this.#overlayColor;
+                mapDataProps.buffer = this.#selectionMesh.buffer;
+                mapDataProps.vertexCount = this.#selectionMesh.vertexCount;
+                mapDataProps.depthEnable = false;
+                this.#drawFlatColor(mapDataProps);
             }
         });
     }
@@ -1604,6 +1825,11 @@ class Renderer {
         if (this.#checkpointLineMesh) {
             this.#checkpointLineMesh.destroy();
             this.#checkpointLineMesh = null;
+        }
+
+        if (this.#mapEditorUiMesh) {
+            this.#mapEditorUiMesh.destroy();
+            this.#mapEditorUiMesh = null;
         }
 
         if (this.#regl) {
@@ -1626,8 +1852,7 @@ class Renderer {
         this.#drawInstancedCubesDepth = null;
         this.#drawInstancedCubes = null;
         this.#drawPlayerArrow = null;
-        this.#drawSelectionRibbon = null;
-        this.#drawDebugLine = null;
+        this.#drawFlatColor = null;
 
         this.#initialized = false;
     }

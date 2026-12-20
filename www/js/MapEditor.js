@@ -198,6 +198,7 @@ const MapEditor = {
         renderer.setOverlayColor(UserInterface.foregroundColor);
         renderer.setMapData(this.loadedMap);
         renderer.setSelectedPlatforms([]);
+        renderer.setSelectedCheckpointParts([]);
 
         this.editorState = 1;
         UserInterface.gamestate = 7; // start updating MapEditor
@@ -496,15 +497,19 @@ const MapEditor = {
         // FIX: renderer.setSelectedPlatforms should only be called when platform selection actually changes
         if (renderer && this.loadedMap !== null) {
             // selectedElements holds platform indices, "playerStart", and checkpoint part arrays.
-            // Only platform indices have a selection outline for now. TODO
+            // Only platform indices and checkpoints have a selection outline for now. TODO playerStart
             const selectedPlatforms = [];
+            const selectedCheckpointParts = [];
             for (const element of this.selectedElements) {
                 if (typeof element === "number") selectedPlatforms.push(element);
+                else if (Array.isArray(element)) selectedCheckpointParts.push({ checkpointIndex: element[0], part: element[1] });
             }
             for (const element of this.marqueeSelectedElements) {
                 if (typeof element === "number") selectedPlatforms.push(element);
+                else if (Array.isArray(element)) selectedCheckpointParts.push({ checkpointIndex: element[0], part: element[1] });
             }
             renderer.setSelectedPlatforms(selectedPlatforms);
+            renderer.setSelectedCheckpointParts(selectedCheckpointParts);
 
             renderer.updateMapData(this.loadedMap);
         }
